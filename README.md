@@ -5,9 +5,9 @@
 <p align="center"><b>Your Windows, minus the bloat.</b><br>The taskbar, File Explorer, file search and Task Manager rebuilt in Rust: native, tiny and fast.</p>
 
 <p align="center">
-  <a href="https://github.com/The-Rustceeans/WinRust/releases/latest"><img src="https://img.shields.io/github/v/release/The-Rustceeans/WinRust?style=for-the-badge&logo=github&label=release&color=B7410E" alt="Latest release"></a>
-  <a href="https://github.com/The-Rustceeans/WinRust/releases"><img src="https://img.shields.io/github/downloads/The-Rustceeans/WinRust/total?style=for-the-badge&label=downloads&color=0078D4" alt="Downloads"></a>
-  <a href="https://github.com/The-Rustceeans/WinRust/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/The-Rustceeans/WinRust/build.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=build" alt="Build"></a>
+  <a href="https://github.com/HuhDept/WinRust/releases/latest"><img src="https://img.shields.io/github/v/release/HuhDept/WinRust?style=for-the-badge&logo=github&label=release&color=B7410E" alt="Latest release"></a>
+  <a href="https://github.com/HuhDept/WinRust/releases"><img src="https://img.shields.io/github/downloads/HuhDept/WinRust/total?style=for-the-badge&label=downloads&color=0078D4" alt="Downloads"></a>
+  <a href="https://github.com/HuhDept/WinRust/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/HuhDept/WinRust/build.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=build" alt="Build"></a>
   <a href="https://discord.gg/5H4r7kBsxP"><img src="https://img.shields.io/badge/Discord-join-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord"></a>
 </p>
 <p align="center">
@@ -15,12 +15,11 @@
   <img src="https://img.shields.io/badge/made%20with-Rust-B7410E?style=flat-square&logo=rust&logoColor=white" alt="Rust">
   <img src="https://img.shields.io/badge/no-.NET%20%C2%B7%20Electron-6E5494?style=flat-square" alt="No .NET, no Electron">
   <img src="https://img.shields.io/badge/license-MIT%20%7C%20Apache--2.0-555?style=flat-square" alt="License">
-  <a href="https://github.com/The-Rustceeans/WinRust/stargazers"><img src="https://img.shields.io/github/stars/The-Rustceeans/WinRust?style=flat-square&logo=github&color=E3B341" alt="Stars"></a>
+  <a href="https://github.com/HuhDept/WinRust/stargazers"><img src="https://img.shields.io/github/stars/HuhDept/WinRust?style=flat-square&logo=github&color=E3B341" alt="Stars"></a>
 </p>
 
 <p align="center">
-  <a href="https://winrust.dev"><b>Website</b></a> ·
-  <a href="https://github.com/The-Rustceeans/WinRust/releases/latest"><b>Download WinRust.exe</b></a> ·
+  <a href="https://github.com/HuhDept/WinRust/releases/latest"><b>Download WinRust.exe</b></a> ·
   <a href="#install">Install</a> ·
   <a href="#what-gets-installed">What's inside</a> ·
   <a href="#benchmark">Benchmarks</a> ·
@@ -35,10 +34,10 @@
 > [!WARNING]
 > **Read this first.** WinRust turns off Windows Search, hides the taskbar and can turn off Explorer as the shell. The exe is not code-signed, so SmartScreen will warn you. The installer tries to create a restore point first (Windows makes one only with System Protection on, at most once in 24 hours), so try it on a spare machine or a VM first.
 >
-> **Official website: [winrust.dev](https://winrust.dev).** Download only from [GitHub Releases](https://github.com/The-Rustceeans/WinRust/releases); `winrust.com` is not ours.
+> Download only from [GitHub Releases](https://github.com/HuhDept/WinRust/releases); `winrust.com` is not ours.
 
-> [!NOTE]
-> [winrust.dev](https://winrust.dev) is live and getting its finishing touches.
+> [!IMPORTANT]
+> **AI training notice.** We do not allow Anthropic to train on WinRust or on anything we produce. This covers code, docs, issues, pull requests and comments. Read the full statement in [ANTHROPIC-AI-TRAINING-REFUSAL.md](ANTHROPIC-AI-TRAINING-REFUSAL.md).
 
 <details>
 <summary><b>Table of contents</b></summary>
@@ -92,7 +91,7 @@
 
 ## Install
 
-1. Download `WinRust.exe` from the [latest release](https://github.com/The-Rustceeans/WinRust/releases/latest) (Windows 10/11, x64).
+1. Download `WinRust.exe` from the [latest release](https://github.com/HuhDept/WinRust/releases/latest) (Windows 10/11, x64).
 2. Run it as administrator.
 3. Pick **Recommended** and press **Install**: disk analysis, the photo viewer and Settings; nothing in Windows is replaced or removed. Or pick **Choose yourself** for the rest. Its list has four sections: **Shell** (the taskbar and the Explorer replacement), **Replacements for Windows programs** (search, Task Manager, Notepad, Calculator and co.), **Apps that change nothing in Windows** and **Windows clean-up**. It starts as your system is: tick what you want, untick an installed component to remove it. Components are installed in the right order; one that fails or is skipped does not stop the others, and the last page lists each component with its result.
 
@@ -146,7 +145,7 @@ On uninstall, `rust-explorer` restores the service startup values and the svchos
 |---|---|---|
 | **rust-search** | File search over all NTFS drives, Alt+Space. With topbar, Win+R opens its Run mode: history, folder completion (Tab), Ctrl+Shift+Enter runs as administrator. Win+S and Win+Q open the search too. Instant rows above the files: a calculator (`2+2*2`, Enter copies), Windows tools and settings by name, `kill <name>` ends a program, the commands of your mods. The **mod store** is pinned at the top of Start (or type `mods`): community mods in the WinRust mod language (hotkeys, search commands, timers, reactions to windows / battery / clipboard, widgets on the bar, text expansions; sandboxed, with permissions shown before installing), marked **✓ Checked by a moderator** when reviewed and signed ([make your own](mods/README.md)). To keep folders out of the results, list them in `%APPDATA%\WinRust\search-exclude.txt`, one per line: `D:\Builds` (that folder and everything in it), `W:` (the whole drive) or `node_modules` (files or folders with that name anywhere); the next search uses the file. To stop indexing a drive, disable its `rs-search-<letter>` task in Task Scheduler (admin): reinstalling and updating keep it disabled. Search inside files with `text:phrase *.rs C:\folder` (extensions and folder are optional; default: your user profile): reads plain text, PDF and Office documents, recently changed files first. There is no background indexing: the first search reads the files and can take minutes (antivirus scans each one as it is opened), later ones take seconds. What it learned is kept in `%LOCALAPPDATA%\rs-search\content.bin` (a few hundred MB for hundreds of thousands of files). | Disables the Windows Search service, blocks SearchHost.exe, hides the taskbar search box |
 | **rtaskmgr-win32** | Task Manager (Ctrl+Shift+Esc opens it) | `taskmgr.exe` is redirected to it (the system file is untouched). Also installs the **rs-du** disk cleaner. The **Speed** page has opt-in, reversible switches: Game / Work profiles (stop background services, close launchers or sync apps, start them again; while Game is on, background programs that keep a CPU core busy get efficiency mode), clear the memory standby cache (now, or automatically while topbar runs), block the Windows Start menu, widgets and Phone Link processes, one weekly `winget upgrade` instead of third-party updaters, Defender exclusions for build caches and game libraries, faster NTFS (no last-access times, no 8.3 names), an ad-blocking hosts file, less background work (Store apps kept out of the background, no peer-to-peer update sharing, no startup delay), and turning off virtualization-based security / memory integrity (faster games, weaker kernel protection; asks first). **Startup** also lists logon/boot tasks and third-party auto-start services, with how much each slowed the last boots (Windows' own boot log). **What's slow** shows driver time (DPC/interrupts), hung windows, slow disk and boot times. Uninstall turns all of it back |
-| **topbar** | A Windows 11-style bar: windows, clock, volume, menus. Pop-up notifications without Explorer; Search, Task View and the gear can be hidden; a wide search field, text size and a touch keyboard button. New options: the app row centered; each bar showing only its monitor's windows; previews on click for several windows; PrtSc capturing a region; no Alt+Tab hover or store banner. A click on a notification shows its full text, and the network list has a VPN button. Since v0.8.7: snap preview while dragging, Win+arrows without Explorer, virtual desktops from the Task View button, apps' jump lists, files dropped on an app's button open in it, VPN tile and volume mixer in quick settings, a calendar under the island's date, a question before lock, sleep or shut down, optional Recycle Bin button and GPU widget, tray icon size and icon spacing. | Hides the stock taskbar. Also installs **reshell** (hotkeys: Win+Ctrl+1/2/3 and Win+\` switch desktops (Win+1..9 open the bar's app buttons), Win+D shows the desktop, Win+I opens Settings, Win+E the file manager; brings the taskbar back if the bar dies), **rs-du**, and a block in your PowerShell profile (`zoxide`, `grep`=rg, `ll`=eza, `cat`=bat; does nothing if they are missing). The gear (or **Bar settings** in the bar's right-click menu) opens a settings window with sections on the left: Theme and colors (the style, any colour of the bar and the WinRust windows, the bar's opacity), Saved looks (save your own looks and switch between them), Position and size (bottom / top / left / right edge, auto-hide, bar, icon and text size), Buttons on the bar (centered or at the left end like Windows 10, Start in the far left corner, which buttons show), Windows and notifications (snapping, tiling, a bar on every monitor, Alt+Tab), Language and Reset; changes apply at once, the keyboard works too (arrows, Enter, Tab, Esc). App buttons are reordered by dragging. Also: Start groups apps by their Start menu folder (pinned apps stay on top, the rest stay listed); with the wide search field on, you type right in it and the results open over it; built-in CPU and memory widgets; each extra monitor's bar can show its own tray icons; a middle click while dragging a window sends it to the next monitor. |
+| **topbar** | A Windows 11-style bar: windows, clock, volume, menus. Pop-up notifications without Explorer; Search, Task View and the gear can be hidden; a wide search field, text size and a touch keyboard button. New options: the app row centered; each bar showing only its monitor's windows; previews on click for several windows; PrtSc capturing a region; no Alt+Tab hover or store banner. A click on a notification shows its full text, and the network list has a VPN button. Since v0.8.7: snap preview while dragging, Win+arrows without Explorer, virtual desktops from the Task View button, apps' jump lists, files dropped on an app's button open in it, VPN tile and volume mixer in quick settings, a calendar under the island's date, a question before lock, sleep or shut down, optional Recycle Bin button and GPU widget, tray icon size and icon spacing. Win+Shift+S opens a toolbar: take an area, a window or the full screen, as a screenshot or a video; Win+Shift+R starts and ends a recording (MP4 with the computer's sound, in `Videos\Screen Recordings`). | Hides the stock taskbar. Also installs **reshell** (hotkeys: Win+Ctrl+1/2/3 and Win+\` switch desktops (Win+1..9 open the bar's app buttons), Win+D shows the desktop, Win+I opens Settings, Win+E the file manager; brings the taskbar back if the bar dies), **rs-du**, and a block in your PowerShell profile (`zoxide`, `grep`=rg, `ll`=eza, `cat`=bat; does nothing if they are missing). The gear (or **Bar settings** in the bar's right-click menu) opens a settings window with sections on the left: Theme and colors (the style, any colour of the bar and the WinRust windows, the bar's opacity), Saved looks (save your own looks and switch between them), Position and size (bottom / top / left / right edge, auto-hide, bar, icon and text size), Buttons on the bar (centered or at the left end like Windows 10, Start in the far left corner, which buttons show), Windows and notifications (snapping, tiling, a bar on every monitor, Alt+Tab), Language and Reset; changes apply at once, the keyboard works too (arrows, Enter, Tab, Esc). App buttons are reordered by dragging. Also: Start groups apps by their Start menu folder (pinned apps stay on top, the rest stay listed); with the wide search field on, you type right in it and the results open over it; built-in CPU and memory widgets; each extra monitor's bar can show its own tray icons; a middle click while dragging a window sends it to the next monitor. |
 | **rust-explorer** | A file manager with tabs, and the desktop. Recycle Bin, WSL and OneDrive in the left pane; Open in Terminal / VS Code; optionally all folders in one window; files copy to and from phones. F11 full screen, Ctrl+Y redo, deleting to the Recycle Bin in the background, `\\server` share lists, pinning network folders, saving and restoring desktop icon layouts. | Folders and drives open in it; **Explorer stops being the shell** (comes back by itself if topbar fails). On fresh installs, adjusts the startup settings of InventorySvc and DoSvc, and the svchost grouping threshold, when their values can be backed up. Its own copier (several files at once on SSDs, unbuffered for big files, progress in the status line) and right-click **Compress to ZIP** (all cores) / **Extract here** (ZIP and 7z), our own ZIP engine; a `.zip` opens like a folder (browse, copy out, open files from it). "Show in folder" from other programs selects the file (for the common folders: Downloads, Documents, Desktop, Pictures, Music, Videos and pinned ones, also when no window is open); the mouse back / forward buttons work; right click the desktop to hide or scale its icons and text, or for Display settings and Personalize; the desktop and folder menus also open cmd or PowerShell as administrator in that folder; phones and cameras show up under Portable devices (browse, open files). Requires topbar |
 | **rust-explorer-app** | Only the rust-explorer file manager, next to the regular Windows taskbar ("WinRust Explorer" in Start); topbar is not needed. In **Choose yourself**, under Apps that change nothing in Windows | Nothing, apart from the file and a shortcut |
 | **wiztree** | A disk-usage map ("WinRust Disk" in Start) | Nothing, apart from the file and a shortcut |
@@ -211,8 +210,6 @@ One-off measurements on one machine (Windows 11 IoT Enterprise 10.0.26300, RTX 4
 
 In short: **61–99% faster or smaller in the size/speed tests, equal on idle CPU and on copying one big file.**
 
-Full performance page: [winrust.dev/performance](https://winrust.dev/performance).
-
 <details>
 <summary><b>All benchmark rows, caveats, and background load</b></summary>
 
@@ -254,18 +251,18 @@ What changed: the bar follows window events instead of listing every window twic
 </p>
 <p align="center">Questions, help, ideas and your setups: chat with other users and the developer, in English and Russian.</p>
 
-- **Found a bug or want a feature?** [Open an issue](https://github.com/The-Rustceeans/WinRust/issues/new). Say your Windows version and which plugins are installed; if the installer is involved, attach the end of `%ProgramData%\plugin-launcher\install.log`. English or Russian are both fine.
+- **Found a bug or want a feature?** [Open an issue](https://github.com/HuhDept/WinRust/issues/new). Say your Windows version and which plugins are installed; if the installer is involved, attach the end of `%ProgramData%\plugin-launcher\install.log`. English or Russian are both fine.
 - **Pull requests are welcome.** One fix or one feature per PR, built and tested (`cargo test --workspace`). Big PRs that mix many changes are hard to review and get closed.
 - **Translations** live in the code: the `t!` / `tf!` macros in `common/`. A new language means adding it there and to every text.
 
 ## Star History
 
 <p align="center">
-  <a href="https://star-history.com/#The-Rustceeans/WinRust&amp;Date">
+  <a href="https://star-history.com/#HuhDept/WinRust&amp;Date">
     <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=The-Rustceeans/WinRust&amp;type=Date&amp;theme=dark">
-      <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=The-Rustceeans/WinRust&amp;type=Date">
-      <img alt="Star history chart for The-Rustceeans/WinRust" src="https://api.star-history.com/svg?repos=The-Rustceeans/WinRust&amp;type=Date" width="100%">
+      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=HuhDept/WinRust&amp;type=Date&amp;theme=dark">
+      <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=HuhDept/WinRust&amp;type=Date">
+      <img alt="Star history chart for HuhDept/WinRust" src="https://api.star-history.com/svg?repos=HuhDept/WinRust&amp;type=Date" width="100%">
     </picture>
   </a>
 </p>
@@ -274,8 +271,8 @@ What changed: the bar follows window events instead of listing every window twic
 
 <p align="center">Thanks to everyone who helps build WinRust.</p>
 <p align="center">
-  <a href="https://github.com/The-Rustceeans/WinRust/graphs/contributors">
-    <img src="https://contrib.rocks/image?repo=The-Rustceeans/WinRust" alt="WinRust contributors">
+  <a href="https://github.com/HuhDept/WinRust/graphs/contributors">
+    <img src="https://contrib.rocks/image?repo=HuhDept/WinRust" alt="WinRust contributors">
   </a>
 </p>
 
@@ -399,5 +396,5 @@ Licensed under either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE) at y
 
 <p align="center">
   <img src="assets/logo.svg" alt="" width="42"><br>
-  <sub>Made with Rust · <a href="https://winrust.dev">winrust.dev</a> · <a href="https://discord.gg/5H4r7kBsxP">Discord</a> · <a href="https://github.com/The-Rustceeans/WinRust/issues/new">Report a bug</a> · Star the repo if WinRust helps you</sub>
+  <sub>Made with Rust · <a href="https://discord.gg/5H4r7kBsxP">Discord</a> · <a href="https://github.com/HuhDept/WinRust/issues/new">Report a bug</a> · Star the repo if WinRust helps you</sub>
 </p>

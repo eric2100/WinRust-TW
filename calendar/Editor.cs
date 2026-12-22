@@ -18,6 +18,8 @@ partial class CalendarWindow {
   Tint(this);summary.ForeColor=events.ForeColor=dark?gold:red;
   header.BackColor=dark?Color.FromArgb(12,29,29):jade;
   foreach(Control c in header.Controls){c.ForeColor=Color.White;c.BackColor=header.BackColor;}
+  foreach(var b in header.Controls.OfType<Button>())Style(b,b.Text=="神明聖誕與提醒"?Color.FromArgb(255,213,125):Color.White,ink);
+  foreach(var b in Controls.OfType<Button>().Where(b=>!days.Contains(b)))Style(b,dark?paper:Color.White,dark?Color.White:ink);
   live.ForeColor=gold;
  }
  void Manage(){

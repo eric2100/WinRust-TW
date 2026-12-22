@@ -26,7 +26,20 @@ pub(crate) fn unhex(s: &str) -> Option<Vec<u8>> {
 
 /// `v0.5.4` -> [0, 5, 4]; compared lexicographically.
 pub(crate) fn ver(s: &str) -> Option<Vec<u64>> {
-    s.strip_prefix('v')?.split('.').map(|p| p.parse().ok()).collect()
+    let raw = s.strip_prefix('v')?;
+    let Some((base, suffix)) = raw.split_once('-') else {
+        return raw.split('.').map(|p| p.parse().ok()).collect();
+    };
+    let revision = suffix.parse::<u16>().ok()?;
+    if revision == 0 || revision.to_string() != suffix {
+        return None;
+    }
+    let mut parts = base.split('.').map(|p| p.parse().ok()).collect::<Option<Vec<u64>>>()?;
+    if parts.len() != 3 {
+        return None;
+    }
+    parts.push(revision.into());
+    Some(parts)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -137,6 +150,12 @@ mod tests {
 
     #[test]
     fn versions_compare_by_number() {
+        assert_eq!(ver("v0.8.8-1"), Some(vec![0, 8, 8, 1]));
+        assert!(ver("v0.8.8-10") > ver("v0.8.8-2"));
+        assert!(ver("v0.8.9-1") > ver("v0.8.8-10"));
+        for bad in ["v0.8.8-0", "v0.8.8-01", "v0.8.8-rc", "v0.8.8-1-2", "v0.8.8-65536"] {
+            assert_eq!(ver(bad), None);
+        }
         assert!(ver("v0.10.0") > ver("v0.9.9"));
         assert!(ver("v0.5.4") == ver("v0.5.4"));
         assert_eq!(ver("0.5.4"), None);

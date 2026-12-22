@@ -11,7 +11,7 @@ using System.Globalization;
 partial class CalendarWindow : Form {
  static readonly DateTime origin=new DateTime(1899,12,1), min=new DateTime(1900,1,1), max=new DateTime(2200,12,31);
  static readonly string folder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),"WinRust"), file=Path.Combine(folder,"almanac.txt"), hide=Path.Combine(folder,"hide-seconds");
- static readonly Color jade=Color.FromArgb(19,86,77), red=Color.FromArgb(166,58,35), cream=Color.FromArgb(249,247,240);
+ static readonly Color jade=Color.FromArgb(10,67,62), red=Color.FromArgb(106,27,12), cream=Color.FromArgb(249,247,240);
  static readonly string[] defaults={"GBST","{日期}({曜}) {時間}","{農曆}  · {提醒}"};
  string[] cfg=defaults;
  string[] data;
@@ -47,10 +47,13 @@ partial class CalendarWindow : Form {
    if(sub=="初一")sub=a[0].Substring(3,a[0].Length-5);
    string note=Notice(v);
    var line=note==""?sub:note.Split('、')[0].Replace("聖誕","").Replace("拜拜","");
-   if(line.Length>5)line=line.Substring(0,4)+"…";
-   b.Tag=v;b.Text=v.Day+"\n"+line;hints.SetToolTip(b,a[0]+"\n"+note);
-   b.BackColor=v==d?(dark?Color.FromArgb(34,107,94):jade):v==DateTime.Today?(dark?Color.FromArgb(97,77,49):Color.Bisque):dark?paper:Color.White;
-   b.ForeColor=v==d?Color.White:note!=""?(dark?gold:red):dark?Color.WhiteSmoke:jade;
+   if(line.Length>4)line=line.Substring(0,3)+"…";
+   b.Tag=v;b.Text=(v==d?"✓ ":"")+v.Day+"\n"+line;hints.SetToolTip(b,a[0]+"\n"+note);
+   b.AccessibleName=v.ToString("yyyy年M月d日 dddd")+" "+a[0]+" "+note+(v==d?" 已選取":"")+(v==DateTime.Today?" 今天":"");
+   Style(b,v==d?(dark?Color.FromArgb(9,62,60):jade):v==DateTime.Today?Color.Bisque:dark?paper:Color.White,
+    v==d?Color.White:v==DateTime.Today?ink:note!=""?(dark?gold:red):dark?Color.WhiteSmoke:jade);
+   b.FlatAppearance.BorderSize=v==d||v==DateTime.Today?2:1;
+   b.FlatAppearance.BorderColor=v==d?Color.White:v==DateTime.Today?ink:dark?Color.FromArgb(132,162,156):Color.FromArgb(110,131,125);
   }
   var soon=new List<string>();
   for(int i=1;i<61&&soon.Count<3&&d.AddDays(i)<=max;i++){
@@ -72,8 +75,7 @@ partial class CalendarWindow : Form {
  void TickClock(){
   DateTime now=DateTime.Now;
   if(last!=now.Date){if(picker.Value.Date==last)MoveTo(now.Date);last=now.Date;DrawMonth();}
-  string f=cfg[0].Contains("H")?"tt h:mm":"HH:mm";
-  live.Text=now.ToString(f+(File.Exists(hide)?"":":ss"));
+  LiveTime(now);
  }
  void Settings(){
   using(var dlg=new Form{Text="工作列時鐘與提醒",Font=Font,ClientSize=new Size(542,382),BackColor=cream,StartPosition=FormStartPosition.CenterParent,MaximizeBox=false,FormBorderStyle=FormBorderStyle.FixedDialog}){
@@ -114,24 +116,31 @@ partial class CalendarWindow : Form {
  }
 
  CalendarWindow(){
+  Icon=System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
   using(var sr=new StreamReader(new GZipStream(typeof(CalendarWindow).Assembly.GetManifestResourceStream("days"),CompressionMode.Decompress),Encoding.UTF8))
    data=sr.ReadToEnd().Split('\n');
   LoadOptions();
   if(!testing&&File.Exists(file)&&new FileInfo(file).Length<1024){
    var c=File.ReadAllLines(file);if(c.Length==3)cfg=c;
   }
-  Text="西螺天云宮萬年曆  ·  流浪翰自製版 R5";
+  Text="西螺天云宮萬年曆  ·  流浪翰自製版 "+Updates.Current;
   ClientSize=new Size(1088,704);MinimumSize=Size;StartPosition=FormStartPosition.CenterScreen;
   Font=new Font("Microsoft JhengHei UI",10);BackColor=cream;DoubleBuffered=true;
   header=Add(this,new Panel(),0,0,1088,76,"");header.Anchor=AnchorStyles.Left|AnchorStyles.Right|AnchorStyles.Top;
-  Lab(header,24,11,289,52,"西螺天云宮  萬年曆",18,Color.White);
-  live=Lab(header,338,11,288,52,"",18,gold);
-  Btn(header,728,15,174,46,"神明聖誕與提醒",Manage).Anchor=AnchorStyles.Right|AnchorStyles.Top;
-  Btn(header,914,15,139,46,"時鐘格式",Settings).Anchor=AnchorStyles.Right|AnchorStyles.Top;
+  Lab(header,22,11,231,52,"西螺天云宮  萬年曆",16,Color.White);
+  live=Lab(header,258,11,180,52,"",16,gold);
+  MainActions();
   year=Lab(this,23,92,220,50,"",16,jade);
   Btn(this,255,96,46,41,"〈",delegate{MoveTo(picker.Value.AddMonths(-1));});
   Btn(this,306,96,74,41,"今天",delegate{MoveTo(DateTime.Today);});
   Btn(this,385,96,46,41,"〉",delegate{MoveTo(picker.Value.AddMonths(1));});
+  string[] nav={"上個月","今天","下個月"};
+  int j=0;
+  foreach(var button in Controls.OfType<Button>().OrderBy(x=>x.Left)){
+   button.AccessibleName=nav[j++];button.Height=46;button.Font=new Font(Font.FontFamily,12,FontStyle.Bold);Outline(button);
+  }
+  picker.AccessibleName="選擇日期";
+  picker.Font=new Font(Font.FontFamily,12);
   picker.MinDate=min;picker.MaxDate=max;picker.Format=DateTimePickerFormat.Custom;picker.CustomFormat="yyyy/MM/dd";
   Add(this,picker,449,104,158,34,"");
   var week=new Label[7];
@@ -139,7 +148,7 @@ partial class CalendarWindow : Form {
   for(int i=0;i<42;i++){
    var b=Btn(this,23+i%7*84,188+i/7*67,80,63,"",delegate{});
    b.Click+=delegate{MoveTo((DateTime)b.Tag);};
-   days[i]=b;
+   Outline(b);days[i]=b;
   }
   var card=Add(this,new Panel{BackColor=Color.White},634,96,431,494,"");
   card.Anchor=AnchorStyles.Top|AnchorStyles.Bottom|AnchorStyles.Right;
@@ -149,6 +158,7 @@ partial class CalendarWindow : Form {
   events=Lab(card,21,144,392,43,"",11,red);
   events.AutoEllipsis=true;
   info=Add(card,new TextBox{Multiline=true,ReadOnly=true,BorderStyle=BorderStyle.None,ScrollBars=ScrollBars.Vertical,BackColor=Color.White,ForeColor=Color.FromArgb(40,56,53)},23,196,390,274,"");
+  info.AccessibleName="當日宜忌與農曆詳情";
   info.Anchor=AnchorStyles.Top|AnchorStyles.Bottom|AnchorStyles.Left;
   Lab(this,23,604,108,42,"近期提醒",12,red).Anchor=AnchorStyles.Bottom|AnchorStyles.Left;
   upcoming=Lab(this,137,604,925,42,"",11,jade);upcoming.Anchor=AnchorStyles.Left|AnchorStyles.Right|AnchorStyles.Bottom;
@@ -164,6 +174,7 @@ partial class CalendarWindow : Form {
  [STAThread] static int Main(string[] args){
   System.Threading.Thread.CurrentThread.CurrentCulture=new CultureInfo("zh-TW",false);
   Application.EnableVisualStyles();
+  if(args.Length==2&&(args[0]=="--calendar-probe"||args[0]=="--calendar-update"||args[0]=="--calendar-restore"))return UpdateEntry(args);
   testing=args.Length==1&&args[0]=="--test";
   if(testing){
    try{using(var w=new CalendarWindow()){
@@ -176,7 +187,14 @@ partial class CalendarWindow : Form {
    }}catch(Exception ex){File.WriteAllText("test-error.txt",ex.ToString());return 4;}
    return 0;
   }
-  bool first;bool tray=args.Length==1&&args[0]=="--tray";
+  bool first;bool tray=args.Length==1&&(args[0]=="--tray"||args[0]=="--resume-tray");
+  if(args.Length==1&&(args[0]=="--resume"||args[0]=="--resume-tray")){
+   for(int i=0;i<100;i++){
+    System.Threading.EventWaitHandle prior;
+    if(!System.Threading.EventWaitHandle.TryOpenExisting(@"Local\TianYunGongR5",out prior))break;
+    prior.Dispose();System.Threading.Thread.Sleep(100);
+   }
+  }
   using(var signal=new System.Threading.EventWaitHandle(false,System.Threading.EventResetMode.AutoReset,@"Local\TianYunGongR5",out first)){
    if(!first){if(!tray)signal.Set();return 0;}
    using(var w=new CalendarWindow())w.Run(tray,signal);

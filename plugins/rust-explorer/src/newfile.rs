@@ -92,27 +92,86 @@ pub(super) unsafe fn icon_bitmap(kind: &Kind) -> HBITMAP {
     bmp
 }
 
+// IDs high above the other menu items (layouts use 1000+) so the two ranges never overlap.
+const NEW_ID: i32 = 5000; // New folder, the registry's ShellNew types and the text file fallback
+const NEW_TYPE_ID: i32 = 4999; // "New file type…" at the bottom of the New submenu
+
+fn menu_label_for(kind: &Kind, key: winrust_common::shortcuts::Shortcut) -> String {
+    if kind.is_folder() && !key.is_none() { format!("{}\t{}", kind.label, key.format()) } else { kind.label.clone() }
+}
+
+/// Keep each command tied to the exact ShellNew snapshot and bitmaps used to draw this popup.
+pub(super) struct Choices {
+    kinds: Vec<Kind>,
+    icons: Vec<HBITMAP>,
+}
+
+pub(super) unsafe fn populate(new: HMENU) -> Choices {
+    let new_kinds = kinds();
+    let key = winrust_common::shortcuts::get(winrust_common::shortcuts::Action::ExplorerNewFolder);
+    let mut new_icons = Vec::new();
+    for (i, k) in new_kinds.iter().enumerate() {
+        let label = menu_label_for(k, key);
+        let bmp = icon_bitmap(k);
+        let id = NEW_ID as usize + i;
+        if bmp.is_null() {
+            menu::item(new, id, if k.is_folder() { "\u{E8F4}" } else { "\u{E8A5}" }, &label, false);
+        } else {
+            menu::item_icon(new, id, &label, bmp);
+            new_icons.push(bmp);
+        }
+    }
+    menu::sep(new);
+    menu::item(new, NEW_TYPE_ID as usize, "\u{E710}", t!("Добавить тип файла…", "Add new file type…", ja: "ファイルの種類を追加…", pt: "Adicionar tipo de arquivo…", zh: "新建文件类型…", es: "Agregar tipo de archivo…", de: "Dateityp hinzufügen…", fr: "Ajouter un type de fichier…", tr: "Dosya türü ekle…", tw: "新增檔案類型…"), false);
+    Choices { kinds: new_kinds, icons: new_icons }
+}
+
+impl Drop for Choices {
+    fn drop(&mut self) {
+        for b in self.icons.drain(..) { unsafe { DeleteObject(b as _); } }
+    }
+}
+
+impl Choices {
+    /// Called after track_at destroys the menu. Leave unrelated background commands to the caller.
+    pub(super) fn run(self, h: HWND, id: i32) -> bool {
+        if id == NEW_TYPE_ID {
+            unsafe { add_type_dialog(h); }
+            return true;
+        }
+        let Some(k) = self.kinds.get((id - NEW_ID) as usize) else { return false };
+        let dir = cur_dir();
+        if !can_create(&dir) { return true; }
+        let made = create_kind(&dir, k);
+        if made.is_some() { reload(h); rename_new(made); }
+        true
+    }
+}
+
 /// Creates the entry in `dir` (with a free name if one is taken) and returns its name, as `new_entry` does.
 pub(super) fn create_kind(dir: &PathBuf, kind: &Kind) -> Option<String> {
-    if zipx::split_zip(dir).is_some() { return None; }
-    let (stem, ext) = if kind.ext.is_empty() {
-        (kind.base.as_str(), String::new())
-    } else {
-        (kind.base.strip_suffix(&kind.ext).unwrap_or(&kind.base), kind.ext.clone())
-    };
-    let path = (1..).map(|n| dir.join(if n == 1 { kind.base.clone() } else { format!("{stem} ({n}){ext}") })).find(|p| !p.exists())?;
-    let ok = match &kind.action {
-        Action::Directory => fs::create_dir(&path).is_ok(),
-        Action::Empty => fs::File::create(&path).is_ok(),
-        Action::Data(bytes) => fs::write(&path, bytes).is_ok(),
-        Action::Template(name) => {
-            let src = template_path(name);
-            fs::copy(&src, &path).is_ok() || fs::File::create(&path).is_ok() // a missing template still leaves an empty file
+    if !can_create(dir) { return None; }
+    match try_create_kind(dir, kind) {
+        Ok(name) => Some(name),
+        Err(e) => {
+            let list = ST.with_borrow(|st| st.list);
+            warn(unsafe { GetParent(list) }, &e);
+            None
         }
-    };
-    if !ok { return None; }
-    record_created(&path, kind.is_folder());
-    path.file_name().map(|n| n.to_string_lossy().into_owned())
+    }
+}
+
+fn try_create_kind(dir: &PathBuf, kind: &Kind) -> Result<String, String> {
+    use std::io::Write;
+    match &kind.action {
+        Action::Directory | Action::Empty => new_entry(dir, &kind.base, kind.is_folder()),
+        Action::Data(bytes) => new_entry_with(dir, &kind.base, false, |f| f.write_all(bytes)),
+        Action::Template(name) => {
+            let path = template_path(name);
+            let mut src = fs::File::open(&path).map_err(|e| creation_error(dir, &kind.base, &e))?;
+            new_entry_with(dir, &kind.base, false, |f| std::io::copy(&mut src, f).map(drop))
+        }
+    }
 }
 
 fn template_path(name: &str) -> PathBuf {
@@ -536,6 +595,27 @@ pub(super) unsafe fn add_type_dialog(h: HWND) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn registered_files_keep_contents_and_never_overwrite() {
+        let d = env::temp_dir().join(format!("rx-new-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        fs::create_dir(&d).unwrap();
+        let mut k = Kind { label: "Test".into(), ext: ".bin".into(), base: "Test.bin".into(), action: Action::Data(vec![1, 0, 2]) };
+        let original = d.join("Test.bin");
+        fs::write(&original, b"original").unwrap();
+        let data = try_create_kind(&d, &k).unwrap();
+        assert_eq!(data, "Test (2).bin");
+        assert_eq!(fs::read(d.join(data)).unwrap(), [1, 0, 2]);
+        k.action = Action::Template(original.to_string_lossy().into_owned());
+        let copy = try_create_kind(&d, &k).unwrap();
+        assert_eq!(copy, "Test (3).bin");
+        assert_eq!(fs::read(d.join(copy)).unwrap(), b"original");
+        assert_eq!(fs::read(&original).unwrap(), b"original");
+        k.action = Action::Template(d.join("missing").to_string_lossy().into_owned());
+        assert!(try_create_kind(&d, &k).is_err());
+        assert!(!d.join("Test (4).bin").exists());
+        fs::remove_dir_all(d).unwrap();
+    }
+
     fn sz(vals: &mut Vec<(String, u32, Vec<u8>)>, name: &str, s: &str) {
         let b: Vec<u8> = s.encode_utf16().flat_map(|c| c.to_le_bytes()).chain([0, 0]).collect();
         vals.push((name.into(), 1, b));
@@ -562,6 +642,18 @@ mod tests {
         let mut v = vec![];
         sz(&mut v, "Command", "x.exe %1");
         assert_eq!(parse_action(&v), None);
+    }
+
+    #[test]
+    fn only_folder_shows_the_active_binding() {
+        use winrust_common::shortcuts::{Action::ExplorerNewFolder, NONE, Shortcut};
+        let mut k = Kind { label: "Folder".into(), ext: String::new(), base: String::new(), action: Action::Directory };
+        assert_eq!(menu_label_for(&k, ExplorerNewFolder.default()), "Folder\tCtrl+Shift+N");
+        let key = Shortcut::parse("Ctrl+Alt+J", false).unwrap();
+        assert_eq!(menu_label_for(&k, key), "Folder\tCtrl+Alt+J");
+        assert_eq!(menu_label_for(&k, NONE), "Folder");
+        k.action = Action::Empty;
+        assert_eq!(menu_label_for(&k, key), "Folder");
     }
 
     #[test]

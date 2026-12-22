@@ -5,10 +5,9 @@
 <p align="center"><b>Windows, sans le superflu.</b><br>La barre des tâches, l’Explorateur de fichiers, la recherche de fichiers et le Gestionnaire des tâches réécrits en Rust : natifs, compacts et rapides.</p>
 
 <p align="center">
-  <a href="https://winrust.dev"><img src="https://img.shields.io/badge/website-winrust.dev-B7410E?style=for-the-badge" alt="Site officiel : winrust.dev"></a>
-  <a href="https://github.com/The-Rustceeans/WinRust/releases/latest"><img src="https://img.shields.io/github/v/release/The-Rustceeans/WinRust?style=for-the-badge&logo=github&label=release&color=B7410E" alt="Latest release"></a>
-  <a href="https://github.com/The-Rustceeans/WinRust/releases"><img src="https://img.shields.io/github/downloads/The-Rustceeans/WinRust/total?style=for-the-badge&label=downloads&color=0078D4" alt="Downloads"></a>
-  <a href="https://github.com/The-Rustceeans/WinRust/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/The-Rustceeans/WinRust/build.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=build" alt="Build"></a>
+  <a href="https://github.com/HuhDept/WinRust/releases/latest"><img src="https://img.shields.io/github/v/release/HuhDept/WinRust?style=for-the-badge&logo=github&label=release&color=B7410E" alt="Latest release"></a>
+  <a href="https://github.com/HuhDept/WinRust/releases"><img src="https://img.shields.io/github/downloads/HuhDept/WinRust/total?style=for-the-badge&label=downloads&color=0078D4" alt="Downloads"></a>
+  <a href="https://github.com/HuhDept/WinRust/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/HuhDept/WinRust/build.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=build" alt="Build"></a>
   <a href="https://discord.gg/5H4r7kBsxP"><img src="https://img.shields.io/badge/Discord-join-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord"></a>
 </p>
 <p align="center">
@@ -16,12 +15,11 @@
   <img src="https://img.shields.io/badge/made%20with-Rust-B7410E?style=flat-square&logo=rust&logoColor=white" alt="Rust">
   <img src="https://img.shields.io/badge/no-.NET%20%C2%B7%20Electron-6E5494?style=flat-square" alt="No .NET, no Electron">
   <img src="https://img.shields.io/badge/license-MIT%20%7C%20Apache--2.0-555?style=flat-square" alt="License">
-  <a href="https://github.com/The-Rustceeans/WinRust/stargazers"><img src="https://img.shields.io/github/stars/The-Rustceeans/WinRust?style=flat-square&logo=github&color=E3B341" alt="Stars"></a>
+  <a href="https://github.com/HuhDept/WinRust/stargazers"><img src="https://img.shields.io/github/stars/HuhDept/WinRust?style=flat-square&logo=github&color=E3B341" alt="Stars"></a>
 </p>
 
 <p align="center">
-  <a href="https://winrust.dev"><b>Site</b></a> ·
-  <a href="https://github.com/The-Rustceeans/WinRust/releases/latest"><b>Télécharger WinRust.exe</b></a> ·
+  <a href="https://github.com/HuhDept/WinRust/releases/latest"><b>Télécharger WinRust.exe</b></a> ·
   <a href="#installation">Installation</a> ·
   <a href="#composants-installés">Composants</a> ·
   <a href="#banc-dessai">Banc d’essai</a> ·
@@ -36,10 +34,7 @@
 > [!WARNING]
 > **À lire avant toute chose.** WinRust désactive Windows Search, masque la barre des tâches et peut désactiver Explorer comme shell. L’exécutable n’est pas signé : SmartScreen affichera un avertissement. L’installateur tente d’abord de créer un point de restauration (uniquement si la protection du système est activée, au plus un par 24 heures) ; essayez d’abord le programme sur une machine de test ou virtuelle.
 >
-> **Site officiel : [winrust.dev](https://winrust.dev).** Téléchargez uniquement depuis [GitHub Releases](https://github.com/The-Rustceeans/WinRust/releases) ; `winrust.com` ne nous appartient pas.
-
-> [!NOTE]
-> [winrust.dev](https://winrust.dev) est en ligne et reçoit ses dernières retouches.
+> Téléchargez uniquement depuis [GitHub Releases](https://github.com/HuhDept/WinRust/releases) ; `winrust.com` ne nous appartient pas.
 
 <details>
 <summary><b>Sommaire</b></summary>
@@ -93,7 +88,7 @@
 
 ## Installation
 
-1. Téléchargez `WinRust.exe` depuis la [dernière version](https://github.com/The-Rustceeans/WinRust/releases/latest) (Windows 10/11, x64).
+1. Téléchargez `WinRust.exe` depuis la [dernière version](https://github.com/HuhDept/WinRust/releases/latest) (Windows 10/11, x64).
 2. Exécutez-le en tant qu’administrateur.
 3. Choisissez **Recommended** et cliquez sur **Install** : analyse de disque, visionneuse de photos et Paramètres ; rien dans Windows n’est remplacé ni supprimé. Ou choisissez **Choose yourself** pour le reste. Sa liste a quatre sections : **Shell** (la barre et le remplacement d’Explorer), **Replacements for Windows programs** (recherche, Gestionnaire des tâches, Bloc-notes, Calculatrice…), **Apps that change nothing in Windows** et **Windows clean-up**. Elle part de l’état actuel du système : cochez ce que vous voulez, décochez un composant installé pour le supprimer. L’installation respecte l’ordre requis ; l’échec ou l’omission d’un composant n’empêche pas les autres, et la dernière page affiche le résultat de chacun.
 
@@ -147,7 +142,7 @@ Si l’installateur indique qu’un fichier a été supprimé, c’est l’antiv
 |---|---|---|
 | **rust-search** | Recherche de fichiers sur tous les disques NTFS, Alt+Espace. Avec topbar, Win+R ouvre son mode Exécuter : historique, complétion de dossiers (Tab), Ctrl+Shift+Entrée exécute en administrateur. Win+S et Win+Q ouvrent aussi la recherche. Lignes instantanées au-dessus des fichiers : calculatrice (`2+2*2`, Entrée copie), outils et paramètres Windows par nom, `kill <nom>` termine un programme, commandes de vos mods. Le **magasin de mods** est épinglé en haut de Démarrer (ou tapez `mods`) : mods de la communauté dans le langage WinRust (raccourcis, commandes de recherche, minuteurs, réactions aux fenêtres / batterie / presse-papiers, widgets de barre, abréviations ; en bac à sable, permissions affichées avant installation), marqués **✓ Vérifié par un modérateur** lorsqu’ils sont vérifiés et signés ([créez le vôtre](mods/README.md)). Pour exclure des dossiers, listez-les dans `%APPDATA%\WinRust\search-exclude.txt`, un par ligne : `D:\Builds`, `W:` (tout le disque) ou `node_modules` (partout) ; la recherche suivante en tient compte. Pour arrêter l’indexation d’un disque, désactivez sa tâche `rs-search-<lettre>` dans le Planificateur de tâches (admin) : les réinstallations et mises à jour la gardent désactivée. Recherche dans le contenu des fichiers : `text:phrase *.rs C:\folder` (extensions et dossier facultatifs ; par défaut, votre profil utilisateur). Lit le texte brut, les PDF et les documents Office, en commençant par les fichiers récemment modifiés. Aucune indexation en arrière-plan : la première recherche lit les fichiers et peut prendre plusieurs minutes (l’antivirus analyse chacun à l’ouverture), les suivantes quelques secondes. Ce qui est mémorisé est dans `%LOCALAPPDATA%\rs-search\content.bin` (quelques centaines de Mo pour des centaines de milliers de fichiers). | Désactive le service Windows Search, bloque SearchHost.exe, masque le champ de recherche de la barre des tâches. |
 | **rtaskmgr-win32** | Gestionnaire des tâches (Ctrl+Shift+Échap l’ouvre). | `taskmgr.exe` y est redirigé (le fichier système reste intact). Installe aussi le nettoyeur **rs-du**. La page **Vitesse** propose des options réversibles : profils Jeu / Travail, vidage du cache mémoire standby, blocage de Démarrer / widgets / Mobile connecté, `winget upgrade` hebdomadaire, exclusions Defender, NTFS plus rapide, hosts anti-pub, moins d’activité en arrière-plan et désactivation de VBS / intégrité de la mémoire (avec confirmation). **Démarrage** affiche aussi les tâches de connexion/démarrage et les services tiers ; **Ce qui ralentit** affiche DPC/interruptions, fenêtres figées, disque lent et temps de démarrage. La désinstallation rétablit tout. |
-| **topbar** | Barre façon Windows 11 : fenêtres, horloge, volume, notifications contextuelles sans Explorer ; Recherche, Vue des tâches et engrenage masquables ; champ de recherche large, taille du texte, bouton de clavier tactile. Options : rangée d’applications centrée ; chaque barre n’affiche que les fenêtres de son écran ; aperçu de plusieurs fenêtres au clic ; capture de région avec PrtSc ; désactivation du survol Alt+Tab et de la bannière Store. Clic sur une notification pour en lire le texte complet ; bouton VPN dans la liste réseau. Depuis la v0.8.7 : aperçu de l'ancrage pendant le glissement, Win+flèches sans l'Explorateur, bureaux virtuels depuis le bouton Vue des tâches, listes de raccourcis des applications, un fichier déposé sur le bouton d'une application s'y ouvre, tuile VPN et mélangeur de volume dans les réglages rapides, calendrier sous la date de l'îlot, confirmation avant de verrouiller, mettre en veille ou éteindre, bouton Corbeille et widget GPU en option, taille des icônes de la zone de notification et espacement des icônes. | Masque la barre Windows. Installe aussi **reshell** (raccourcis : Win+Ctrl+1/2/3 et Win+\` changent de bureau virtuel (Win+1..9 ouvrent les boutons d’applications de la barre), Win+D affiche le bureau, Win+I ouvre Paramètres, Win+E le gestionnaire de fichiers ; restaure la barre Windows si topbar s’arrête), **rs-du**, et un bloc dans le profil PowerShell (`zoxide`, `grep`=rg, `ll`=eza, `cat`=bat ; sans effet si ces outils ne sont pas installés). L’engrenage (ou **Bar settings** dans le menu contextuel de la barre) ouvre les paramètres : Thème et couleurs (style, couleurs de la barre et des fenêtres WinRust, opacité), Apparences enregistrées, Position et taille (bas / haut / gauche / droite, masquage auto, tailles), Boutons de la barre (centrés ou alignés à gauche comme Windows 10, Démarrer à l’extrême gauche, boutons affichés), Fenêtres et notifications (ancrage, mosaïque, barre sur chaque écran, Alt+Tab), Langue et Réinitialiser ; application immédiate et navigation au clavier (flèches, Entrée, Tab, Échap). Réorganisation des boutons par glisser-déposer. Démarrer regroupe les applications selon leurs dossiers (épinglées en premier) ; avec la recherche large, saisie directe et résultats superposés ; widgets CPU/mémoire ; icônes de notification propres à chaque écran ; clic milieu pendant le déplacement d’une fenêtre pour l’envoyer à l’écran suivant. |
+| **topbar** | Barre façon Windows 11 : fenêtres, horloge, volume, notifications contextuelles sans Explorer ; Recherche, Vue des tâches et engrenage masquables ; champ de recherche large, taille du texte, bouton de clavier tactile. Options : rangée d’applications centrée ; chaque barre n’affiche que les fenêtres de son écran ; aperçu de plusieurs fenêtres au clic ; capture de région avec PrtSc ; désactivation du survol Alt+Tab et de la bannière Store. Clic sur une notification pour en lire le texte complet ; bouton VPN dans la liste réseau. Depuis la v0.8.7 : aperçu de l'ancrage pendant le glissement, Win+flèches sans l'Explorateur, bureaux virtuels depuis le bouton Vue des tâches, listes de raccourcis des applications, un fichier déposé sur le bouton d'une application s'y ouvre, tuile VPN et mélangeur de volume dans les réglages rapides, calendrier sous la date de l'îlot, confirmation avant de verrouiller, mettre en veille ou éteindre, bouton Corbeille et widget GPU en option, taille des icônes de la zone de notification et espacement des icônes. Win+Maj+S ouvre une barre d’outils : zone, fenêtre ou plein écran, en capture ou en vidéo ; Win+Maj+R démarre et arrête l’enregistrement (MP4 avec le son de l’ordinateur, dans `Videos\Screen Recordings`). | Masque la barre Windows. Installe aussi **reshell** (raccourcis : Win+Ctrl+1/2/3 et Win+\` changent de bureau virtuel (Win+1..9 ouvrent les boutons d’applications de la barre), Win+D affiche le bureau, Win+I ouvre Paramètres, Win+E le gestionnaire de fichiers ; restaure la barre Windows si topbar s’arrête), **rs-du**, et un bloc dans le profil PowerShell (`zoxide`, `grep`=rg, `ll`=eza, `cat`=bat ; sans effet si ces outils ne sont pas installés). L’engrenage (ou **Bar settings** dans le menu contextuel de la barre) ouvre les paramètres : Thème et couleurs (style, couleurs de la barre et des fenêtres WinRust, opacité), Apparences enregistrées, Position et taille (bas / haut / gauche / droite, masquage auto, tailles), Boutons de la barre (centrés ou alignés à gauche comme Windows 10, Démarrer à l’extrême gauche, boutons affichés), Fenêtres et notifications (ancrage, mosaïque, barre sur chaque écran, Alt+Tab), Langue et Réinitialiser ; application immédiate et navigation au clavier (flèches, Entrée, Tab, Échap). Réorganisation des boutons par glisser-déposer. Démarrer regroupe les applications selon leurs dossiers (épinglées en premier) ; avec la recherche large, saisie directe et résultats superposés ; widgets CPU/mémoire ; icônes de notification propres à chaque écran ; clic milieu pendant le déplacement d’une fenêtre pour l’envoyer à l’écran suivant. |
 | **rust-explorer** | Gestionnaire de fichiers à onglets, Corbeille du bureau, WSL et OneDrive dans le volet gauche ; ouvrir dans Terminal / VS Code ; option pour ouvrir tous les dossiers dans une seule fenêtre ; copie de fichiers depuis et vers les téléphones. F11 plein écran, Ctrl+Y pour rétablir, suppression vers la Corbeille en arrière-plan, liste des partages `\\serveur`, épinglage de dossiers réseau, sauvegarde et restauration de la disposition des icônes du bureau. | Ouvre les dossiers et lecteurs ; **Explorer cesse d’être le shell** (revient automatiquement si topbar tombe en panne). Sur les nouvelles installations, ajuste les démarrages d’InventorySvc et DoSvc et le seuil de regroupement svchost lorsque leurs valeurs peuvent être sauvegardées. Copieur intégré (plusieurs fichiers à la fois sur SSD, sans tampon pour les gros fichiers, progression dans la barre d’état) ; menu contextuel **Compresser en ZIP** (tous les cœurs) / **Extraire ici** (ZIP et 7z), moteur ZIP intégré ; un `.zip` s’ouvre comme un dossier (navigation, copie, ouverture de fichiers). « Afficher dans le dossier » sélectionne le fichier (dossiers courants, y compris les éléments épinglés, même sans fenêtre ouverte) ; boutons Précédent/Suivant de la souris ; clic droit sur le bureau pour masquer ou redimensionner icônes et texte, ouvrir Affichage ou Personnalisation ; menus du bureau et des dossiers pour lancer cmd ou PowerShell comme administrateur dans ce dossier ; téléphones et appareils photo sous Appareils portables (navigation et ouverture). topbar requis. |
 | **rust-explorer-app** | Gestionnaire rust-explorer seul, à côté de la barre Windows normale (« WinRust Explorer » dans Démarrer) ; topbar non requis. Dans **Choose yourself**, section Apps that change nothing in Windows. | Aucun changement hormis le fichier et un raccourci. |
 | **wiztree** | Carte d’occupation du disque (« WinRust Disk » dans Démarrer). | Aucun changement hormis le fichier et un raccourci. |
@@ -212,8 +207,6 @@ Mesures ponctuelles sur une seule machine (Windows 11 IoT Enterprise 10.0.26300,
 
 En bref : **61 à 99 % plus rapide ou plus petit dans les tests de taille et de vitesse, à égalité sur le CPU au repos et la copie d’un gros fichier.**
 
-Page complète des performances : [winrust.dev/performance](https://winrust.dev/performance).
-
 <details>
 <summary><b>Toutes les lignes du banc d’essai, réserves et charge en arrière-plan</b></summary>
 
@@ -255,18 +248,18 @@ Changements : la barre suit les événements de fenêtres au lieu de les énumé
 </p>
 <p align="center">Questions, aide, idées et configurations : échangez avec les autres utilisateurs et le développeur, en anglais et en russe.</p>
 
-- **Un bug ou une idée de fonctionnalité ?** [Ouvrez une issue](https://github.com/The-Rustceeans/WinRust/issues/new). Indiquez votre version de Windows et les modules installés ; si l’installateur est concerné, joignez la fin de `%ProgramData%\plugin-launcher\install.log`. Anglais ou russe, les deux conviennent.
+- **Un bug ou une idée de fonctionnalité ?** [Ouvrez une issue](https://github.com/HuhDept/WinRust/issues/new). Indiquez votre version de Windows et les modules installés ; si l’installateur est concerné, joignez la fin de `%ProgramData%\plugin-launcher\install.log`. Anglais ou russe, les deux conviennent.
 - **Les pull requests sont les bienvenues.** Une correction ou une fonctionnalité par PR, compilée et testée (`cargo test --workspace`). Les grandes PR mêlant de nombreux changements sont difficiles à relire et seront fermées.
 - **Les traductions** sont dans le code : macros `t!` / `tf!` dans `common/`. Pour une nouvelle langue, ajoutez-la là et traduisez chaque texte.
 
 ## Historique des étoiles
 
 <p align="center">
-  <a href="https://star-history.com/#The-Rustceeans/WinRust&amp;Date">
+  <a href="https://star-history.com/#HuhDept/WinRust&amp;Date">
     <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=The-Rustceeans/WinRust&amp;type=Date&amp;theme=dark">
-      <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=The-Rustceeans/WinRust&amp;type=Date">
-      <img alt="Graphique de l’historique des étoiles de The-Rustceeans/WinRust" src="https://api.star-history.com/svg?repos=The-Rustceeans/WinRust&amp;type=Date" width="100%">
+      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=HuhDept/WinRust&amp;type=Date&amp;theme=dark">
+      <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=HuhDept/WinRust&amp;type=Date">
+      <img alt="Graphique de l’historique des étoiles de HuhDept/WinRust" src="https://api.star-history.com/svg?repos=HuhDept/WinRust&amp;type=Date" width="100%">
     </picture>
   </a>
 </p>
@@ -275,8 +268,8 @@ Changements : la barre suit les événements de fenêtres au lieu de les énumé
 
 <p align="center">Merci à toutes les personnes qui font vivre WinRust.</p>
 <p align="center">
-  <a href="https://github.com/The-Rustceeans/WinRust/graphs/contributors">
-    <img src="https://contrib.rocks/image?repo=The-Rustceeans/WinRust" alt="Contributeurs de WinRust">
+  <a href="https://github.com/HuhDept/WinRust/graphs/contributors">
+    <img src="https://contrib.rocks/image?repo=HuhDept/WinRust" alt="Contributeurs de WinRust">
   </a>
 </p>
 
@@ -399,5 +392,5 @@ Sous licence au choix, [MIT](LICENSE-MIT) ou [Apache-2.0](LICENSE-APACHE).
 
 <p align="center">
   <img src="assets/logo.svg" alt="" width="42"><br>
-  <sub>Fait avec Rust · <a href="https://winrust.dev">winrust.dev</a> · <a href="https://discord.gg/5H4r7kBsxP">Discord</a> · <a href="https://github.com/The-Rustceeans/WinRust/issues/new">Signaler un bug</a> · Ajoutez une étoile si WinRust vous aide</sub>
+  <sub>Fait avec Rust · <a href="https://discord.gg/5H4r7kBsxP">Discord</a> · <a href="https://github.com/HuhDept/WinRust/issues/new">Signaler un bug</a> · Ajoutez une étoile si WinRust vous aide</sub>
 </p>

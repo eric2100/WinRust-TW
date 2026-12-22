@@ -117,6 +117,12 @@ partial class CalendarWindow {
   var value=d.ToString("yyyyMMdd")+"|"+brief;
   if(ReadLocal("r5-day.txt","")!=value)Save("r5-day.txt",value);
  }
+ ContextMenuStrip TrayMenu(Action exit){
+  var menu=new ContextMenuStrip();
+  menu.Items.Add("開啟萬年曆",null,delegate{ShowMain();});
+  menu.Items.Add("結束提醒",null,delegate{exit();});
+  UpdateMenu(menu);return menu;
+ }
  void ShowMain(){Show();WindowState=FormWindowState.Normal;Activate();}
  static bool Installed(){return string.Equals(Application.ExecutablePath,Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),@"topbar\almanac.exe"),StringComparison.OrdinalIgnoreCase);}
  void Startup(){
@@ -134,22 +140,20 @@ partial class CalendarWindow {
    catch(UnauthorizedAccessException){MessageBox.Show("無法加入登入啟動，仍可使用萬年曆。");}
    catch(IOException){MessageBox.Show("登入啟動設定未儲存。");}
   }
-  using(var icon=new NotifyIcon{Icon=SystemIcons.Information,Text="西螺天云宮萬年曆",Visible=true}){
-   bool exiting=false;
+  using(var icon=new NotifyIcon{Icon=Icon,Text="西螺天云宮萬年曆",Visible=true}){
+   trayIcon=icon;bool exiting=false;
    icon.DoubleClick+=delegate{ShowMain();};
-   var menu=new ContextMenuStrip();
-   menu.Items.Add("開啟萬年曆",null,delegate{ShowMain();});
-   menu.Items.Add("結束提醒",null,delegate{exiting=true;Close();Application.ExitThread();});
-   icon.ContextMenuStrip=menu;
-   FormClosing+=delegate(object sender,FormClosingEventArgs e){if(!exiting&&background&&e.CloseReason==CloseReason.UserClosing){e.Cancel=true;Hide();}};
+   icon.ContextMenuStrip=TrayMenu(delegate{exiting=true;Close();Application.ExitThread();});
+   FormClosing+=delegate(object sender,FormClosingEventArgs e){if(installing){e.Cancel=true;return;}if(!exiting&&background&&e.CloseReason==CloseReason.UserClosing){e.Cancel=true;Hide();}};
    FormClosed+=delegate{Application.ExitThread();};
    if(!tray)ShowMain();
    long minute=-1;
    timer.Tick+=delegate{
+    if(installing)return;
     if(wake.WaitOne(0))ShowMain();
     var now=DateTime.Now;
     if(minute==now.Ticks/TimeSpan.TicksPerMinute)return;
-    try{UpdateClock();CheckAlerts(now);minute=now.Ticks/TimeSpan.TicksPerMinute;}
+    try{PollRelease();UpdateClock();CheckAlerts(now);minute=now.Ticks/TimeSpan.TicksPerMinute;}
     catch(IOException){minute=now.Ticks/TimeSpan.TicksPerMinute;}
     catch(UnauthorizedAccessException){minute=now.Ticks/TimeSpan.TicksPerMinute;}
    };
