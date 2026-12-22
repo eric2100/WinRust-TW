@@ -10,7 +10,7 @@ function Build([string]$dir, [string[]]$a) {
 Build $root '--workspace', '--exclude', 'plugin-launcher' # the launcher embeds payload\, so it is built after the copy
 Build "$root\plugins\rust-search" @()                     # outside the workspace (needs panic = unwind, see Cargo.toml)
 New-Item -ItemType Directory -Force "$root\payload" | Out-Null
-& "$root\calendar\build.ps1"
+Build "$root\calendar" @("--target-dir","$root\target")
 foreach ($l in Get-Content "$root\payload.txt") {
     if ($l -match '^\s*(#|$)') { continue }
     $name, $src = $l -split '=', 2

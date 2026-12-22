@@ -132,7 +132,7 @@ mod tests {
     }
     #[test]
     fn versions() {
-        assert!(update::version("0.8.8-10") > update::version("0.8.8-5"));
+        assert!(update::version("0.8.8-10") > update::version("0.8.8-6"));
         assert!(update::version("5.0.2") < update::version("0.8.8-1"));
         assert!(update::version("0.8.8-01").is_none());
     }

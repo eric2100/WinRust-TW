@@ -1,15 +1,15 @@
 1 ICON "temple.ico"
 1 24 "app.manifest"
 1 VERSIONINFO
-FILEVERSION 0,8,8,5
-PRODUCTVERSION 0,8,8,5
+FILEVERSION 0,8,8,6
+PRODUCTVERSION 0,8,8,6
 BEGIN
  BLOCK "StringFileInfo"
  BEGIN
   BLOCK "040904B0"
   BEGIN
-   VALUE "FileVersion","0.8.8.5"
-   VALUE "ProductVersion","0.8.8-5"
+   VALUE "FileVersion","0.8.8.6"
+   VALUE "ProductVersion","0.8.8-6"
   END
  END
  BLOCK "VarFileInfo"
