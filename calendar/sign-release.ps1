@@ -2,10 +2,9 @@
 param([Parameter(Mandatory=$true)][string]$File)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Security
-$source=Get-Content "$PSScriptRoot\Channel.cs" -Raw
-$repo=[regex]::Match($source,'Repo="(eric2100/[a-zA-Z0-9-]+)"').Groups[1].Value
-$version=[regex]::Match($source,'new PrivateVersion\("([0-9.-]+)"\)').Groups[1].Value
-$key=[regex]::Match($source,'Key="([^"]+)"').Groups[1].Value
+$repo="eric2100/WinRust-R5-Private"
+$version=(Get-Content "$PSScriptRoot/Cargo.toml"|Where-Object {$_ -match '^version='}|Select-Object -First 1).Split('"')[1]
+$key=[IO.File]::ReadAllText("$PSScriptRoot/key.xml")
 $asset=Get-Item -LiteralPath $File
 if(!$repo -or !$version -or $asset.Name -cne "TianYunGong-Calendar-$version.exe" -or $asset.VersionInfo.FileVersion -ne $version.Replace('-','.')){throw 'Incorrect release asset'}
 $vault=Join-Path $env:LOCALAPPDATA ("LunarClockSigning\"+$repo.Split('/')[1]+".dpapi")

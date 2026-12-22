@@ -1,2 +1,6 @@
 # The mod store signs the exact bytes GitHub serves: no line-ending conversion in mods/
 mods/** -text
+
+legacy/** linguist-vendored
+winrust-mod/*.rhai -text
+calendar/modulus.txt -text
