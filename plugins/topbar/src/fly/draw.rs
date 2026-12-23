@@ -34,6 +34,17 @@ pub(super) unsafe fn panel(dc: HDC, rc: RECT, base: u32, edge: u32, rad: i32) {
     fill(dc, inset(rc, 1), base, (rad - 2).max(2));
 }
 
+/// The ground and the edge of what is switched on or chosen: `base` with a hint of the accent, the edge with more of it.
+pub(super) fn lit(base: u32) -> (u32, u32) {
+    let ground = mix(base, pal().accent, 0.2);
+    (ground, mix(ground, pal().accent, 0.6))
+}
+
+/// Small grey text on a `lit` ground: `dim` moved towards `text`, as the accent in the ground takes contrast from `dim`.
+pub(super) fn lit_dim(dim: u32, text: u32) -> u32 {
+    mix(dim, text, 0.6)
+}
+
 pub(super) fn inset(rc: RECT, d: i32) -> RECT {
     RECT { left: rc.left + d, top: rc.top + d, right: rc.right - d, bottom: rc.bottom - d }
 }
@@ -237,5 +248,51 @@ fn glass_radius(k: Kind) -> i32 {
         Kind::Menu => sc(12),
         Kind::Quick => sc(28), // rounder: what is in it is capsules and circles
         _ => sc(20),
+    }
+}
+
+#[test]
+fn small_text_on_the_lit_row_is_readable_in_every_style() {
+    use winrust_common::style::{MAC_LIGHT, PALS};
+    let luminance = |c: u32| {
+        let part = |shift: u32| {
+            let v = ((c >> shift) & 255) as f32 / 255.0;
+            if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * part(0) + 0.7152 * part(8) + 0.0722 * part(16)
+    };
+    for p in PALS.iter().chain([&MAC_LIGHT]) {
+        let card = if luminance(p.bg) > 0.4 { rgb(255, 255, 255) } else { mix(p.bg, p.text, 0.06) };
+        let hovered = mix(mix(card, p.accent, 0.2), p.text, 0.05); // as `paint_menu` draws the current row under the pointer
+        let (a, b) = (luminance(lit_dim(p.dim, p.text)), luminance(hovered));
+        let contrast = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+        assert!(contrast >= 4.5, "{contrast:.2} with the accent {:06x}", p.accent);
+    }
+}
+
+unsafe fn menu_two_lines(dc: HDC, rc: RECT, it: &MItem, (ink, dim): (u32, u32), [f_semi, f_small]: [HFONT; 2]) {
+    let mid = (rc.top + rc.bottom) / 2;
+    let upper = |left: i32, right: i32| RECT { left, right, top: mid - sc(18), bottom: mid };
+    let lower = |left: i32, right: i32| RECT { left, right, top: mid - sc(1), bottom: mid + sc(17) };
+    let (l, m) = (rc.left + sc(6), rc.left + sc(52));
+    if !it.icon.is_null() {
+        let px = sc(20);
+        let (x, y) = ((l + m - px) / 2, mid - px / 2);
+        if crate::mac() {
+            crate::mac::draw_icon(dc, it.icon, x as f32, y as f32, px as f32, 0.0);
+        } else {
+            DrawIconEx(dc, x, y, it.icon, px, px, 0, null_mut(), DI_NORMAL);
+        }
+    }
+    let tag = it.icon.is_null();
+    SelectObject(dc, f_semi);
+    text(dc, &it.label, upper(rc.left + sc(60), rc.right - sc(8)), ink, DT_LEFT);
+    if tag {
+        text(dc, &it.tag.0, if it.tag.1.is_empty() { RECT { left: l, right: m, ..rc } } else { upper(l, m) }, ink, DT_CENTER);
+    }
+    SelectObject(dc, f_small);
+    text(dc, &it.sub, lower(rc.left + sc(60), rc.right - sc(8)), dim, DT_LEFT);
+    if tag && !it.tag.1.is_empty() {
+        text(dc, &it.tag.1, lower(l, m), dim, DT_CENTER);
     }
 }

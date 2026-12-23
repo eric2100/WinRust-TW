@@ -15,6 +15,7 @@ public static class BarShot {
 [void][BarShot]::SetProcessDPIAware()
 function Write-Status($msg){Add-Content -Encoding UTF8 -LiteralPath "$PSScriptRoot\run.log" -Value "$(Get-Date -Format o) $Mode $msg"}
 try{
+if($Mode -eq 'Before'){[void][IO.Directory]::CreateDirectory((Join-Path $PSScriptRoot 'QA'))}
 Add-Type -AssemblyName System.Windows.Forms; $count=[System.Windows.Forms.Screen]::AllScreens.Count;Write-Status "Screens $count";foreach($cls in 'topbar','topbar_second'){if($count -lt 2 -and $cls -eq 'topbar_second'){continue}
  . "$PSScriptRoot/Wait-Bar.ps1"
  $sizeFile="$PSScriptRoot\QA\$cls-size.txt"

@@ -320,7 +320,7 @@ pub fn drag_icon(h: HWND, list: HWND) {
         SetCapture(h as _);
         let mut m: MSG = std::mem::zeroed();
         let mut dropped = false;
-        while std::ptr::eq(GetCapture(), h) && GetMessageW(&mut m, 0 as _, 0, 0) > 0 {
+        while std::ptr::eq(GetCapture(), h) && winrust_common::msg::next(&mut m) {
             if m.message == WM_LBUTTONUP { dropped = true; break; }
             // Esc or a right click calls the drag off, as in OLE's own drags
             if m.message == WM_RBUTTONDOWN || (m.message == WM_KEYDOWN && m.wParam == 0x1B) { break; }
@@ -569,8 +569,9 @@ pub unsafe fn context_menu(h: HWND, list: HWND, lp: LPARAM) {
     };
     if row < 0 {
         bg_menu(h, Some(at));
-    } else if ST.with_borrow(|st| st.rows.get(row as usize).is_some_and(|r| r.name == BIN)) {
-        if let Ok(sh::MenuChoice::Custom(MENU_PROPERTIES)) = sh::show(h, &[BIN.into()], &[], Some(at), false) { properties(&BIN.into()); }
+    } else if let Some(name) = ST.with_borrow(|st| st.rows.get(row as usize).map(|r| r.name.clone())).filter(|n| is_special_row(n)) {
+        // the namespace rows and the home folder: the Shell's own menu on the address; the bin's "properties" answers from ShellExecuteEx (#1106)
+        if let Ok(sh::MenuChoice::Custom(MENU_PROPERTIES)) = sh::show(h, &[PathBuf::from(&name)], &[], Some(at), false) { properties(&PathBuf::from(&name)); }
     } else {
         if put(list, LVM_GETITEMSTATE, row as usize, LVIS_SELECTED as isize) == 0 {
             let mut item = LVITEMW { stateMask: LVIS_SELECTED | LVIS_FOCUSED, ..Default::default() };

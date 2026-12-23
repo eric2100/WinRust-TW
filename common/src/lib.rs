@@ -16,6 +16,7 @@ pub mod apps;
 pub mod assoc;
 pub mod bar_displays;
 pub mod desktop;
+pub mod deskicons;
 #[cfg(feature = "dwrite")]
 pub mod dwrite;
 pub mod eco;
@@ -31,6 +32,7 @@ pub mod mft;
 pub mod mft_runs;
 pub mod mods;
 pub mod motion;
+pub mod msg;
 pub mod place;
 pub mod policy;
 pub mod power;
@@ -141,7 +143,7 @@ impl Lang {
             Lang::Pt => "Português",
             Lang::Zh => "简体中文",
             Lang::Cs => "Čeština",
-            Lang::ZhTw => "繁體中文",
+            Lang::ZhTw => "繁體中文（台灣）",
             Lang::Tr => "Türkçe",
             Lang::Fr => "Français",
             Lang::De => "Deutsch",

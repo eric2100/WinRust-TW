@@ -111,6 +111,9 @@ pub(super) fn icon_of(p: &PathBuf, dir: bool) -> i32 {
         unsafe { SHGetStockIconInfo(id, SHGSI_SYSICONINDEX, &mut si) };
         return si.iSysImageIndex;
     }
+    // the desktop's namespace rows (This PC, Network, Control Panel): stock icons, and the Control Panel from its
+    // control.exe — the whole rule lives in desk_sys.rs
+    if let Some(i) = namespace_icon(p) { return i; }
     let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
     // a folder customized by desktop.ini is marked read-only or system: only those need the disk (#629)
     let custom = dir && {
@@ -179,6 +182,9 @@ fn strip_link_ext(name: &str) -> &str {
 /// Display text of a row: shortcuts always hide their `.lnk` / `.url` / `.pif` extension (matching Explorer),
 /// and desktop rows also reduce public-desktop paths to the file name and localize the Recycle Bin.
 pub(super) fn shown_name(name: &str, desktop: bool) -> String {
+    if desktop {
+        if let Some(n) = display_name(name) { return n; } // the namespace rows other than the Recycle Bin (desk_sys.rs)
+    }
     display_label(name, desktop, ui::searching())
 }
 
@@ -245,6 +251,34 @@ fn active_list() -> Option<HWND> {
     if desk() || ui::searching() { return None; }
     let list = ST.with_borrow(|st| st.list);
     (!list.is_null()).then_some(list)
+}
+
+impl Tab {
+    fn remember(&mut self, path: PathBuf, scroll: TabScroll) {
+        self.scroll_history.retain(|(p, _)| *p != path);
+        self.scroll_history.push_front((path, scroll));
+        self.scroll_history.truncate(64);
+    }
+
+    fn recall(&self, path: &Path) -> Option<TabScroll> {
+        self.scroll_history.iter().find(|(p, _)| p == path).map(|(_, s)| *s)
+    }
+}
+
+pub(super) fn remember_before_load() {
+    if ui::searching() { return; }
+    if let Some(scroll) = tab_scroll() {
+        ST.with_borrow_mut(|st| {
+            if let Some(t) = st.tabs.get_mut(st.active).filter(|t| t.dir == st.dir) {
+                t.remember(st.dir.clone(), scroll);
+            }
+        });
+    }
+}
+
+pub(super) fn recall_after_load() {
+    let scroll = ST.with_borrow(|st| st.tabs.get(st.active)?.recall(&st.dir));
+    if let (Some(list), Some(s)) = (active_list(), scroll) { restore_tab_scroll(list, s); }
 }
 
 fn tab_scroll() -> Option<TabScroll> {
@@ -326,7 +360,7 @@ pub(super) fn tab_new() {
     wm::NETWORK_NAV.bump();
     let scroll = save_tab_view();
     let tab = ST.with_borrow_mut(|st| {
-        st.tabs.push(Tab { dir: st.dir.clone(), scroll, selected: None });
+        st.tabs.push(Tab { scroll, ..Tab::new(st.dir.clone()) });
         st.active = st.tabs.len() - 1;
         st.tab
     });
@@ -785,4 +819,16 @@ mod name_tests {
         // the desktop shortens too
         assert_eq!(display_label("report.txt", true, false), "report.txt");
     }
+}
+
+#[test]
+fn scroll_history_is_bounded_and_tab_local() {
+    let mut a = Tab::new("a".into());
+    let b = Tab::new("a".into());
+    for i in 0..65 { a.remember(i.to_string().into(), TabScroll::DetailsTop(i)); }
+    a.remember("64".into(), TabScroll::IconY(90));
+    assert_eq!(a.scroll_history.len(), 64);
+    assert_eq!(a.recall(Path::new("0")), None);
+    assert_eq!(a.recall(Path::new("64")), Some(TabScroll::IconY(90)));
+    assert_eq!(b.recall(Path::new("64")), None);
 }
