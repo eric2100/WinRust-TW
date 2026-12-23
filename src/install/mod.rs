@@ -3,6 +3,7 @@
 use crate::*;
 mod explorer;
 mod journal;
+mod layout_backup;
 mod put;
 mod search;
 mod session;
@@ -138,6 +139,12 @@ pub(crate) fn install_plugin(i: usize) -> Result<String, String> {
     WARN.lock().unwrap().clear();
     // one per run is enough: Windows keeps at most one a day, and each try starts PowerShell
     static POINT: AtomicBool = AtomicBool::new(false);
+    static LAYOUT: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
+    LAYOUT.get_or_init(|| {
+        let dir = std::env::var_os("APPDATA").ok_or("找不到使用者設定資料夾")?;
+        layout_backup::snapshot(&std::path::PathBuf::from(dir).join(r"rust-explorer\desktop-icons.txt"))
+            .map(|_| ()).map_err(|e| format!("桌面排列備份失敗，已停止安裝。{e}"))
+    }).clone()?;
     if !POINT.swap(true, Relaxed) {
         soft(t!("точка восстановления не создана", "restore point was not created", ja: "復元ポイントを作成できませんでした", pt: "o ponto de restauração não foi criado", zh: "未创建还原点", es: "no se creó el punto de restauración", de: "Wiederherstellungspunkt wurde nicht erstellt", fr: "le point de restauration n’a pas été créé", tr: "geri yükleme noktası oluşturulmadı", tw: "未建立還原點", uk: "точку відновлення не створено"), checkpoint());
     }

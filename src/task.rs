@@ -158,3 +158,13 @@ mod tests {
         assert!(w.contains("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>") && !w.contains("RunOnlyIfNetworkAvailable"));
     }
 }
+
+#[test]
+fn missing_task_only_satisfies_disable() {
+    for code in [0x80070002, 0x80070003] {
+        assert!(already_disabled(false, code));
+        assert!(!already_disabled(true, code));
+    }
+    assert!(!already_disabled(false, 0x80070005));
+    assert!(!already_disabled(false, 0x800706ba));
+}

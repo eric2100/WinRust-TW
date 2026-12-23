@@ -67,6 +67,7 @@ mod clipcue; // the cue on files waiting on the clipboard: cut = dimmed icon, co
 mod share;
 mod thumbq; // which picture is made next: the rows on screen first
 mod viewmode;
+mod folders; // each folder's sort order and how often it is opened
 mod wm;
 use wm::{WM_DESKCHANGED, WM_DESTHUMB, WM_DIRSIZE, WM_GO, WM_JOB, WM_LABEL_FULL, WM_LOOK, WM_NAV, WM_NET, WM_RENAMED, WM_RETRY, WM_SEARCH, WM_SELECT, WM_TAB, WM_TAB_DRAG, WM_TAB_DRAG_LEAVE, WM_TAB_MOVE, WM_THUMB};
 use places::*;
@@ -152,12 +153,12 @@ impl Hist {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TabScroll { DetailsTop(i32), IconY(i32) }
 
-struct Tab { dir: PathBuf, scroll: Option<TabScroll> }
+struct Tab { dir: PathBuf, scroll: Option<TabScroll>, selected: Option<Vec<PathBuf>> }
 impl Tab {
-    fn new(dir: PathBuf) -> Self { Self { dir, scroll: None } }
+    fn new(dir: PathBuf) -> Self { Self { dir, scroll: None, selected: None } }
 
     fn set_dir(&mut self, dir: PathBuf) {
-        if self.dir != dir { self.scroll = None; }
+        if self.dir != dir { self.scroll = None; self.selected = None; }
         self.dir = dir;
     }
 }
@@ -207,6 +208,8 @@ const MENU_MORE: u32 = 0x9017;
 const MENU_WALLPAPER: u32 = 0x9018;
 const MENU_LOCATION: u32 = 0x9019;
 const MENU_OPEN_TAB: u32 = 0x901A;
+const MENU_RUNAS: u32 = 0x901C;
+const MENU_EDIT: u32 = 0x901D;
 
 
 
@@ -842,10 +845,6 @@ fn main() {
             SetWindowPos(d, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
             ptr::null_mut()
         } else {
-            if let Some((c, a)) = fs::read_to_string(sort_file()).ok().as_deref().and_then(parse_sort) {
-                SORT_COL.store(c, Relaxed); // the order the last window had (#218)
-                SORT_ASC.store(a, Relaxed);
-            }
             // where it was last closed, maximized again if it was (#71); a first start gets the default size
             let p = winrust_common::place::centered(ui::sc(1000), ui::sc(660));
             let win = CreateWindowExW(0, cls.as_ptr(), ptr::null(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, p.x, p.y, p.w, p.h, 0 as _, 0 as _, inst, ptr::null());

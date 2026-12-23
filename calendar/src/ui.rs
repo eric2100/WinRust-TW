@@ -289,6 +289,7 @@ impl App {
                 (2, "立即檢查 GitHub 更新"),
                 (3, "更新設定與紀錄"),
                 (4, "還原上一版"),
+                (6, "版本與設定備份"),
                 (5, "結束提醒"),
             ] {
                 AppendMenuW(
@@ -328,6 +329,12 @@ impl App {
                         && u.yes(&format!("要還原萬年曆 {v} 嗎？"))
                     {
                         install(u, &v, true)
+                    }
+                }
+                6 => {
+                    if dialog(u.h, &mut private_settings::Settings, u.dark) == 1 {
+                        self.cal = Calendar::load();
+                        self.draw(u);
                     }
                 }
                 5 => u.close(true),
