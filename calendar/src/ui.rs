@@ -450,6 +450,12 @@ impl Panel for App {
         }
         match command(m, w) {
             10 | 11 => {
+                // Only a visible clock button can change a persisted preference.
+                if !clock_click(w, l, unsafe { GetDlgItem(u.h, w as i32) } as isize, unsafe {
+                    IsWindowVisible(u.h) != 0
+                }) {
+                    return true;
+                }
                 if w == 10 {
                     let half = !self.cal.cfg[0].contains('H');
                     self.cal.cfg[0] = self.cal.cfg[0].replace('H', "");
@@ -506,4 +512,18 @@ impl Panel for App {
         self.draw(u);
         true
     }
+}
+
+fn clock_click(id: usize, sender: isize, button: isize, visible: bool) -> bool {
+    visible && matches!(id, 10 | 11) && sender != 0 && sender == button
+}
+
+#[test]
+fn only_visible_clock_buttons_change_preferences() {
+    assert!(!clock_click(10, 0, 8, false));
+    assert!(!clock_click(10, 8, 8, false));
+    assert!(!clock_click(10, 0, 8, true));
+    assert!(!clock_click(10 + 65536, 8, 8, true));
+    assert!(clock_click(10, 8, 8, true));
+    assert!(clock_click(11, 9, 9, true));
 }

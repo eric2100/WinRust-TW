@@ -325,14 +325,14 @@ mod tests {
         let rec = named(&target, ".previous");
         let meta = fs::read_to_string(&rec)
             .unwrap()
-            .replacen(CURRENT, "0.8.8-5", 1);
+            .replacen(CURRENT, "0.8.8-6", 1);
         fs::write(&rec, meta).unwrap();
         let (_, prior, _) = record(&target).unwrap();
         fs::rename(backup, &prior).unwrap();
         fs::write(&prior, b"damaged").unwrap();
-        assert!(run(&target, "0.8.8-5", true).is_err());
+        assert!(run(&target, "0.8.8-6", true).is_err());
         fs::write(&prior, &old).unwrap();
-        run(&target, "0.8.8-5", true).unwrap();
+        run(&target, "0.8.8-6", true).unwrap();
         assert_eq!(hash(&fs::read(target).unwrap()), hash(&old));
     }
 }
