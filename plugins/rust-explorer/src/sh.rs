@@ -911,6 +911,9 @@ unsafe extern "system" fn menu_host_proc(h: windows_sys::Win32::Foundation::HWND
             super::WM_MENUCHAR if super::menu::themed_shell_active() => menu_msg(m, wp, lp).filter(|&r| r != 0)
                 .or_else(|| super::menu::menu_char(lp as _, wp as u16))
                 .unwrap_or_else(|| windows_sys::Win32::UI::WindowsAndMessaging::DefWindowProcW(h, m, wp, lp)),
+            // Quick menus hosted on the shell thread own their access keys too.
+            super::WM_MENUCHAR => super::menu::menu_char(lp as _, wp as u16)
+                .unwrap_or_else(|| windows_sys::Win32::UI::WindowsAndMessaging::DefWindowProcW(h, m, wp, lp)),
             super::WM_DRAWITEM | super::WM_MEASUREITEM => menu_msg(m, wp, lp)
                 .unwrap_or_else(|| windows_sys::Win32::UI::WindowsAndMessaging::DefWindowProcW(h, m, wp, lp)),
             _ => windows_sys::Win32::UI::WindowsAndMessaging::DefWindowProcW(h, m, wp, lp),
