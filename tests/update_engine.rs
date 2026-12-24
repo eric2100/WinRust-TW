@@ -202,3 +202,39 @@ fn plugin_staleness_compares_installed_files_with_the_installer_payload() {
     assert!(!manifest::marker_outdated("v0.8.9", "v0.8.9"));
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+#[ignore = "requires signed WinRust-TW release files"]
+fn tw_signed_release_roundtrip() {
+    let dir = PathBuf::from(std::env::var_os("TW_RELEASE").unwrap());
+    let root = temp_root("tw-release");
+    let home = root.join("home");
+    let work = root.join("work");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(&work).unwrap();
+    let base = "https://github.com/eric2100/WinRust-TW/releases";
+    let version = concat!("v", env!("CARGO_PKG_VERSION"));
+    let exe = home.join("WinRust.exe");
+    fs::write(&exe, b"previous").unwrap();
+    fs::write(home.join("version.txt"), "v0.8.8-11").unwrap();
+    let key = include_str!("../update-key.pub");
+    let cfg = ReleaseConfig { base, work: &work, home: &home, running_own: None, key, approved: None };
+    let resolve = |name: &str| { assert_eq!(name, "WinRust.exe"); vec![exe.clone()] };
+    let mut transport = FakeTransport { files: HashMap::new() };
+    for name in ["manifest.txt", "manifest.sig"] {
+        transport.files.insert(format!("{base}/latest/download/{name}"), fs::read(dir.join(name)).unwrap());
+    }
+    let url = format!("{base}/download/{version}/WinRust.exe");
+    let sig = format!("{base}/latest/download/manifest.sig");
+    transport.files.insert(url.clone(), fs::read(dir.join("WinRust.exe")).unwrap());
+    for name in [&sig, &url] {
+        transport.files.get_mut(name).unwrap()[0] ^= 1;
+        assert!(check_release(&cfg, &transport, &resolve, &copy_place).is_err());
+        assert_eq!(fs::read(&exe).unwrap(), b"previous");
+        transport.files.get_mut(name).unwrap()[0] ^= 1;
+    }
+    check_release(&cfg, &transport, &resolve, &copy_place).unwrap();
+    assert_eq!(fs::read(&exe).unwrap(), transport.files[&url]);
+    assert_eq!(fs::read_to_string(home.join("version.txt")).unwrap().trim(), version);
+    fs::remove_dir_all(root).unwrap();
+}

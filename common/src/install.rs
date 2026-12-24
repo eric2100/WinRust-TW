@@ -191,7 +191,7 @@ pub fn autoupdate_state() -> Option<bool> {
 }
 
 /// Official signed releases base URL.
-pub const RELEASE_BASE: &str = "https://github.com/HuhDept/WinRust/releases";
+pub const RELEASE_BASE: &str = "https://github.com/eric2100/WinRust-TW/releases";
 
 /// Releases carry x64 exes only. A build for another CPU must not take them: the updater would replace its native programs
 /// with emulated ones. Such a build is updated by building a newer one and running it.
@@ -206,6 +206,15 @@ pub fn no_release_for_cpu() -> String {
 pub fn parse_ver(s: &str) -> Option<Vec<u64>> {
     let s = s.trim();
     let s = s.strip_prefix(['v', 'V']).unwrap_or(s);
+    if let Some((base, suffix)) = s.split_once('-') {
+        let revision = suffix.parse::<u16>().ok()?;
+        let mut parts = base.split('.').map(|p| p.parse::<u64>().ok()).collect::<Option<Vec<_>>>()?;
+        if parts.len() != 3 || revision == 0 || suffix != revision.to_string() {
+            return None;
+        }
+        parts.push(revision.into());
+        return Some(parts);
+    }
     let parts: Option<Vec<u64>> = s.split('.').map(|p| p.parse::<u64>().ok()).collect();
     parts.filter(|v| !v.is_empty())
 }
@@ -840,4 +849,16 @@ mod tests {
         assert_eq!(parse_apply_uri("winrust-update://other/v0.8.8"), None);
         assert_eq!(parse_apply_uri("ms-settings:winrust"), None);
     }
+}
+
+#[test]
+fn tw_release_channel() {
+    assert_eq!(parse_ver("v0.8.8-12"), Some(vec![0,8,8,12]));
+    assert!(parse_ver("v0.8.8-12") > parse_ver("v0.8.8-9"));
+    for bad in ["0.8.8-0", "v0.8.8-01", "v0.8.8-65536", "v0.8.8-12-x", "v0.8-1"] {
+        assert_eq!(parse_ver(bad), None);
+    }
+    assert_eq!(parse_apply_uri("winrust-update://apply/v0.8.8-12").as_deref(), Some("v0.8.8-12"));
+    assert_eq!(parse_manifest_version("winrust-manifest 1\nversion v0.8.8-12").as_deref(), Some("v0.8.8-12"));
+    assert_eq!(RELEASE_BASE, "https://github.com/eric2100/WinRust-TW/releases");
 }
