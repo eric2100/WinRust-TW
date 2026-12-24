@@ -6,7 +6,7 @@ use super::*;
 /// Command line -> (folder to open, file to select there). Understands `/select,"C:\a\b.txt"` (what browsers and other
 /// apps pass for "show in folder"), a plain folder, or a plain file path (its folder, file selected).
 pub(super) fn start_target() -> (PathBuf, Option<String>) {
-    parse_start_target(env::args().skip(1))
+    parse_start_target(env::args().skip(1).filter(|a| a != "--wr-session-child"))
 }
 
 pub(super) fn parse_start_target(args: impl Iterator<Item = String>) -> (PathBuf, Option<String>) {

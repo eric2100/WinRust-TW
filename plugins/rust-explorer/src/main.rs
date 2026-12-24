@@ -804,6 +804,18 @@ fn main() {
         return;
     }
     let desktop = env::args().nth(1).as_deref() == Some("--desktop");
+    // File windows opened by an elevated shell must run at the same level as ordinary apps.
+    // Never restart desktop, settings, namespace handlers or an already forwarded launch.
+    if !desktop && !bin && unsafe { windows_sys::Win32::UI::Shell::IsUserAnAdmin() != 0 } {
+        let args: Vec<_> = env::args().skip(1).collect();
+        if !args.iter().any(|arg| arg == "--wr-session-child") {
+            let mut refs: Vec<_> = args.iter().map(String::as_str).collect();
+            refs.push("--wr-session-child");
+            if let Ok(exe) = env::current_exe() {
+                if winrust_common::launch::executable_args(&exe, &refs) { return; }
+            }
+        }
+    }
     let _desktop_guard = if desktop {
         match claim_desktop_instance() {
             Some(g) => Some(g),
@@ -1232,19 +1244,24 @@ mod tests {
     }
 
     #[test]
-    fn rows_hide_shortcut_extensions_everywhere_and_desktop_trims_paths() {
+    fn chat_drag_distinguishes_files_from_shortcuts() {
+        assert_ne!(shown_name("照片.jpg.lnk", false), shown_name("照片.jpg", false));
+    }
+
+    #[test]
+    fn folder_shortcuts_show_extensions_and_desktop_trims_paths() {
         assert_eq!(shown_name(r"C:\Users\Public\Desktop\Steam.lnk", true), "Steam");
         assert_eq!(shown_name("Notes.txt", true), "Notes.txt");
         assert_eq!(shown_name(super::BIN, true), "Корзина");
         assert_eq!(shown_name(r"C:\x\Game.URL", true), "Game");
-        assert_eq!(shown_name("Steam.lnk", false), "Steam");
-        assert_eq!(shown_name("Game.URL", false), "Game");
-        assert_eq!(shown_name("Legacy.pif", false), "Legacy");
+        assert_eq!(shown_name("Steam.lnk", false), "Steam.lnk");
+        assert_eq!(shown_name("Game.URL", false), "Game.URL");
+        assert_eq!(shown_name("Legacy.pif", false), "Legacy.pif");
         assert_eq!(shown_name("Notes.txt", false), "Notes.txt");
-        assert_eq!(shown_name(r"C:\x\Steam.lnk", false), r"C:\x\Steam");
+        assert_eq!(shown_name(r"C:\x\Steam.lnk", false), r"C:\x\Steam.lnk");
         assert_eq!(shown_name(".lnk", false), ".lnk");
         assert_eq!(shown_name(r"C:\x\.lnk", false), r"C:\x\.lnk");
-        assert_eq!(shown_name("日本語.lnk", false), "日本語");
+        assert_eq!(shown_name("日本語.lnk", false), "日本語.lnk");
         assert_eq!(shown_name("日本語", false), "日本語");
     }
 

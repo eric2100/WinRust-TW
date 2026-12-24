@@ -179,7 +179,7 @@ fn strip_link_ext(name: &str) -> &str {
     if !stem.ends_with(['\\', '/']) && [".lnk", ".url", ".pif"].iter().any(|x| ext.eq_ignore_ascii_case(x)) { stem } else { name }
 }
 
-/// Display text of a row: shortcuts always hide their `.lnk` / `.url` / `.pif` extension (matching Explorer),
+/// Show shortcut extensions in folders and search results to distinguish them from real attachments,
 /// and desktop rows also reduce public-desktop paths to the file name and localize the Recycle Bin.
 pub(super) fn shown_name(name: &str, desktop: bool) -> String {
     if desktop {
@@ -197,7 +197,7 @@ fn display_label(name: &str, desktop: bool, search: bool) -> String {
     } else {
         name.to_string()
     };
-    strip_link_ext(&shown).to_string()
+    if desktop { strip_link_ext(&shown).to_string() } else { shown }
 }
 
 /// Type-ahead of the virtual list (LVN_ODFINDITEM): the first row at or after `start` whose name begins with `typed`, wrapping
@@ -813,7 +813,7 @@ mod name_tests {
     fn search_results_show_the_file_name_not_the_whole_path() {
         // search rows carry absolute paths (finding.rs): the column shows the last part
         assert_eq!(display_label(r"C:\Users\me\Documents\report.txt", false, true), "report.txt");
-        assert_eq!(display_label(r"C:\Users\me\Downloads\tool.lnk", false, true), "tool");
+        assert_eq!(display_label(r"C:\Users\me\Downloads\tool.lnk", false, true), "tool.lnk");
         // a folder listing keeps its own row names
         assert_eq!(display_label("report.txt", false, false), "report.txt");
         // the desktop shortens too
