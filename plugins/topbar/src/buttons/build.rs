@@ -160,10 +160,12 @@ fn build_buttons(wins: Vec<HWND>) -> Vec<Btn> {
             }
         });
     }
-    let keys: Vec<DragButton> = btns.iter().skip(1).filter_map(key_for_button).collect();
+    // one key per button after Start, read once: sorting asked for both keys of every comparison (a pin's key copies its path)
+    let slots: Vec<Option<DragButton>> = btns.iter().skip(1).map(key_for_button).collect();
+    let keys: Vec<&DragButton> = slots.iter().flatten().collect();
     BUTTON_ORDER.with_borrow_mut(|order| {
-        order.retain(|key| keys.contains(key));
-        for key in &keys {
+        order.retain(|key| keys.contains(&key));
+        for &key in &keys {
             if !order.contains(key) {
                 if let Some((_, anchor)) = anchors.iter().find(|(k, _)| k == key) {
                     if let Some(pos) = order.iter().position(|x| x == anchor) {
@@ -178,7 +180,8 @@ fn build_buttons(wins: Vec<HWND>) -> Vec<Btn> {
                 order.push(key.clone());
             }
         }
-        btns[1..].sort_by_key(|b| key_for_button(b).and_then(|key| order.iter().position(|x| *x == key)).unwrap_or(usize::MAX));
+        let rest = in_order(btns.split_off(1), &slots, order);
+        btns.extend(rest);
     });
     let mut primary = btns.len();
     if opt(Opt::OwnMonitor) != 0 && second::enabled() {
@@ -194,6 +197,14 @@ fn build_buttons(wins: Vec<HWND>) -> Vec<Btn> {
     }
     PRIMARY_N.set(primary);
     btns
+}
+
+/// `items` stably sorted by where their keys stand in `order`, each key looked up once; a missing or unknown key goes last.
+fn in_order<T, K: PartialEq>(items: Vec<T>, keys: &[Option<K>], order: &[K]) -> Vec<T> {
+    let rank = |k: &Option<K>| k.as_ref().and_then(|k| order.iter().position(|x| x == k)).unwrap_or(usize::MAX);
+    let mut ranked: Vec<(usize, T)> = keys.iter().map(rank).zip(items).collect();
+    ranked.sort_by_key(|r| r.0);
+    ranked.into_iter().map(|r| r.1).collect()
 }
 
 /// A monitor's identity that survives display changes and bar moves: the origin of its rectangle in virtual-screen
@@ -212,26 +223,73 @@ pub(crate) unsafe fn mon_id(mon: HMONITOR) -> isize {
 /// One entry per button and monitor, so every index-based click, menu and preview sees only that bar's windows (#350).
 /// The primary bar's entries come first (their number is returned); Start and pins stay on it even without windows.
 pub(crate) fn by_monitor(btns: Vec<Btn>, main: isize, of: impl Fn(HWND) -> isize) -> (Vec<Btn>, usize) {
-    let mut others: Vec<isize> = btns.iter().flat_map(|b| &b.wins).map(|&w| of(w)).filter(|&m| m != main).collect();
-    others.sort();
-    others.dedup();
-    let (mut out, mut primary) = (Vec::new(), 0);
-    for m in std::iter::once(main).chain(others) {
-        for (i, b) in btns.iter().enumerate() {
-            let wins: Vec<HWND> = b.wins.iter().copied().filter(|&w| of(w) == m).collect();
-            // secondary bars draw Start and idle pins from the primary entries
-            if !wins.is_empty() || (m == main && (i == 0 || b.pin.is_some())) {
-                out.push(Btn { pin: b.pin, wins, icon: b.icon, mon: if m == main { 0 } else { m }, title: b.title.clone() });
+    // Resolve each window once. Sorting secondary entries by monitor, then source button,
+    // preserves bar order even when a group's windows alternate between displays.
+    let mut secondary = std::collections::BTreeMap::new();
+    let mut out = Vec::with_capacity(btns.len());
+    for (i, mut b) in btns.into_iter().enumerate() {
+        b.wins.retain(|&w| {
+            let mon = of(w);
+            if mon == main {
+                return true;
             }
-        }
-        if m == main {
-            primary = out.len();
+            let entry = secondary.entry((mon, i)).or_insert_with(|| Btn {
+                pin: b.pin, wins: Vec::new(), icon: b.icon, mon, title: b.title.clone(),
+            });
+            entry.wins.push(w);
+            false
+        });
+        // Secondary bars draw Start and idle pins from the primary entries.
+        if i == 0 || b.pin.is_some() || !b.wins.is_empty() {
+            b.mon = 0;
+            out.push(b);
         }
     }
+    let primary = out.len();
+    out.extend(secondary.into_values());
     (out, primary)
 }
 
 /// How many of BTNS the primary bar shows.
 pub(crate) fn primary_n() -> usize {
     PRIMARY_N.get().min(BTNS.with_borrow(|b| b.len()))
+}
+
+#[cfg(test)]
+#[test]
+fn monitor_split_resolves_each_window_once_and_preserves_groups() {
+    let h = |n: usize| n as HWND;
+    let button = |wins| Btn { pin: None, wins, icon: null_mut(), mon: 0, title: String::new() };
+    let calls = Cell::new(0);
+    let buttons = vec![button(vec![]), button(vec![h(3), h(2), h(1), h(4)]), button(vec![h(5)])];
+    let (out, primary) = by_monitor(buttons, 1, |w| {
+        calls.set(calls.get() + 1);
+        match w as usize { 1 => 1, 2 | 5 => -2, _ => 3 }
+    });
+    assert_eq!(calls.get(), 5);
+    assert_eq!(primary, 2);
+    let groups: Vec<_> = out.into_iter().map(|b| (b.mon, b.wins)).collect();
+    assert_eq!(groups, [(0, vec![]), (0, vec![h(1)]), (-2, vec![h(2)]), (-2, vec![h(5)]), (3, vec![h(3), h(4)])]);
+}
+
+#[cfg(test)]
+#[test]
+fn button_order_looks_each_key_up_once_and_keeps_ties_in_place() {
+    struct Key<'a>(u32, &'a Cell<usize>);
+    impl PartialEq for Key<'_> {
+        fn eq(&self, o: &Self) -> bool { self.1.set(self.1.get() + 1); self.0 == o.0 }
+    }
+    let eqs = Cell::new(0);
+    let ids: Vec<u32> = (0..40).map(|i| i * 17 % 40).collect(); // a shuffled bar order
+    let order: Vec<Key> = ids.iter().map(|&i| Key(i, &eqs)).collect();
+    let mut keys: Vec<Option<Key>> = (0..40).map(|i| Some(Key(i, &eqs))).collect();
+    keys[5] = None;
+    keys[9] = Some(Key(99, &eqs)); // not in the order
+    let out = in_order((0..40).collect::<Vec<u32>>(), &keys, &order);
+    let mut want: Vec<u32> = ids.iter().copied().filter(|&i| i != 5 && i != 9).collect();
+    want.extend([5, 9]); // the keyless ones last, in their old order
+    assert_eq!(out, want);
+    // exactly one scan per key (to its place, or the whole order for an unknown one), none per sort comparison
+    let scans: usize = ids.iter().enumerate().filter(|&(_, &i)| i != 5 && i != 9).map(|(at, _)| at + 1).sum();
+    assert_eq!(eqs.get(), scans + order.len());
 }

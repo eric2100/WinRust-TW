@@ -16,9 +16,11 @@ fn pin_file() -> PathBuf {
 }
 
 pub(in crate::fly) fn pinned_load() {
-    let next = std::fs::read_to_string(pin_file())
-        .map(|s| crate::start_pins::PinLayout::parse_with_default(&s, default_group_name()))
-        .unwrap_or_default();
+    let next = match std::fs::read_to_string(pin_file()) {
+        Ok(s) => crate::start_pins::PinLayout::parse_with_default(&s, default_group_name()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Default::default(),
+        Err(_) => return, // unreadable: keep what we have rather than save an empty list over it
+    };
     let mut g = lock_pins();
     if *g != next {
         *g = next;
@@ -51,8 +53,8 @@ pub(in crate::fly) unsafe fn on_files(hw: HWND, hd: HDROP) {
     DragFinish(hd);
     note(&match added.len() {
         0 => t!("Уже в Пуске", "Already in Start", ja: "すでにスタートにあります", pt: "Já está no Iniciar", zh: "已在开始菜单中", es: "Ya está en Inicio", de: "Bereits im Start", fr: "Déjà dans Démarrer", tr: "Zaten Başlat'ta", tw: "已在開始功能表中", uk: "Уже в «Пуску»").to_string(),
-        1 => winrust_common::tf!("Added to Start: {}", "Added to Start: {}", tw: "已將「{}」釘選到「開始」", uk: "Додано до Пуску: {}", added[0]),
-        n => winrust_common::tf!("Added {n} items to Start", "Added {n} items to Start", tw: "已將 {n} 個項目釘選到「開始」", uk: "Додано елементів до Пуску: {n}"),
+        1 => winrust_common::tf!("Added to Start: {}", "Added to Start: {}", zh: "已添加到开始菜单：{}", tw: "已將「{}」釘選到「開始」", uk: "Додано до Пуску: {}", added[0]),
+        n => winrust_common::tf!("Added {n} items to Start", "Added {n} items to Start", zh: "已将 {n} 项添加到开始菜单", tw: "已將 {n} 個項目釘選到「開始」", uk: "Додано елементів до Пуску: {n}"),
     });
     KillTimer(hw, 6);
     InvalidateRect(hw, null(), 0);
@@ -61,6 +63,7 @@ pub(in crate::fly) unsafe fn on_files(hw: HWND, hd: HDROP) {
 
 /// Adds the app to the Start panel unless it is already there (a drop on the Start button). true = it was added.
 pub fn start_pin(path: &str) -> bool {
+    pinned_load();
     let added = {
         let mut layout = lock_pins();
         let added = layout.pin(path);
@@ -77,6 +80,7 @@ pub fn start_pin(path: &str) -> bool {
 
 /// Adds the app to the Start panel, or removes it when it is already there.
 pub fn start_toggle(path: &str) {
+    pinned_load(); // the search card writes the same file
     let empty_now = {
         let mut layout = lock_pins();
         layout.toggle(path);
