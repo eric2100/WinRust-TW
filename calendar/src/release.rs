@@ -158,7 +158,7 @@ fn poll(u: &Ui, checking: &mut Option<Check>, now: chrono::DateTime<Local>, bloc
         let Ok((v, r)) = result else {
             history("無法檢查更新");
             if manual {
-                u.info("無法取得私人版更新，請確認網路及 GitHub 權限。")
+                u.info("無法取得萬年曆更新，請確認網路連線或稍後再試。")
             }
             return;
         };

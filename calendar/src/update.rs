@@ -4,11 +4,13 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
     os::windows::{fs::MetadataExt, process::CommandExt},
-    process::{Command, Stdio},
+    process::Command,
     time::{Duration as Span, Instant},
 };
 pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
-const REPO: &str = "eric2100/WinRust-R5-Private";
+const REPO: &str = "eric2100/WinRust-TW";
+// Existing signatures bind to this stable channel identifier across repository renames.
+const CHANNEL: &str = "eric2100/WinRust-R5-Private";
 const LIMIT: usize = 32 * 1024 * 1024;
 type R<T> = io::Result<T>;
 fn bad() -> io::Error {
@@ -43,7 +45,7 @@ fn signature(v: &str, data: &[u8], sig: &[u8]) -> R<()> {
     };
     key.verify(
         &ring::signature::RSA_PKCS1_2048_8192_SHA256,
-        format!("{REPO}\n{v}\n{}", hash(data)).as_bytes(),
+        format!("{CHANNEL}\n{v}\n{}", hash(data)).as_bytes(),
         &sig,
     )
     .map_err(|_| bad())
@@ -62,31 +64,6 @@ fn wait(p: &mut std::process::Child) -> R<()> {
         std::thread::sleep(Span::from_millis(80));
     }
 }
-fn token() -> R<String> {
-    let bin = Path::new(r"C:\Program Files\Git\mingw64\bin");
-    let mut p = Command::new(bin.join("git-credential-manager.exe"))
-        .current_dir(bin)
-        .arg("get")
-        .env("GCM_INTERACTIVE", "never")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .creation_flags(0x08000000)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()?;
-    p.stdin
-        .take()
-        .ok_or_else(bad)?
-        .write_all(b"protocol=https\nhost=github.com\n\n")?;
-    wait(&mut p)?;
-    let mut s = String::new();
-    p.stdout.take().ok_or_else(bad)?.read_to_string(&mut s)?;
-    s.lines()
-        .find_map(|l| l.strip_prefix("password="))
-        .filter(|v| !v.is_empty())
-        .map(String::from)
-        .ok_or_else(bad)
-}
 fn get(asset: Option<u64>, limit: usize) -> R<Vec<u8>> {
     let agent = ureq::AgentBuilder::new()
         .redirects(0)
@@ -96,8 +73,8 @@ fn get(asset: Option<u64>, limit: usize) -> R<Vec<u8>> {
         "https://api.github.com/repos/{REPO}/releases/{}",
         asset.map_or("latest".into(), |id| format!("assets/{id}"))
     );
-    for i in 0..3 {
-        let mut req = agent.get(&url).set("User-Agent", "WinRust-LunarClock").set(
+    for _ in 0..3 {
+        let req = agent.get(&url).set("User-Agent", "WinRust-LunarClock").set(
             "Accept",
             if asset.is_some() {
                 "application/octet-stream"
@@ -105,9 +82,6 @@ fn get(asset: Option<u64>, limit: usize) -> R<Vec<u8>> {
                 "application/vnd.github+json"
             },
         );
-        if i == 0 {
-            req = req.set("Authorization", &format!("Bearer {}", token()?));
-        }
         let res = req.call().map_err(|_| bad())?;
         if res.status() == 302 && asset.is_some() {
             let loc = res.header("Location").ok_or_else(bad)?;
@@ -293,6 +267,22 @@ pub fn run(target: &Path, v: &str, restore: bool) -> R<()> {
 mod tests {
     use super::*;
     #[test]
+    #[ignore = "requires a public GitHub release and network access"]
+    fn public_release_signature() {
+        let (tag, metadata) = latest().unwrap();
+        let load = |name: &str, limit| {
+            let asset = metadata["assets"].as_array().unwrap().iter()
+                .find(|a| a["name"] == name).unwrap();
+            get(Some(asset["id"].as_u64().unwrap()), limit).unwrap()
+        };
+        let name = format!("TianYunGong-Calendar-{tag}.exe");
+        let data = load(&name, LIMIT);
+        let sig = load(&format!("{name}.sig"), 2048);
+        signature(&tag, &data, &sig).unwrap();
+        println!("Verified public release {tag}");
+    }
+
+    #[test]
     fn unsigned_and_rollback() {
         assert!(signature("0.8.8-7", b"wrong", b"AAAA").is_err());
         let folder = root().join("swap");
@@ -323,16 +313,17 @@ mod tests {
         assert_eq!(hash(&fs::read(&target).unwrap()), hash(&data));
         let (_, backup, _) = record(&target).unwrap();
         let rec = named(&target, ".previous");
+        let previous = std::env::var("WR_OLD_VERSION").unwrap_or_else(|_| "0.8.8-7".into());
         let meta = fs::read_to_string(&rec)
             .unwrap()
-            .replacen(CURRENT, "0.8.8-7", 1);
+            .replacen(CURRENT, &previous, 1);
         fs::write(&rec, meta).unwrap();
         let (_, prior, _) = record(&target).unwrap();
         fs::rename(backup, &prior).unwrap();
         fs::write(&prior, b"damaged").unwrap();
-        assert!(run(&target, "0.8.8-7", true).is_err());
+        assert!(run(&target, &previous, true).is_err());
         fs::write(&prior, &old).unwrap();
-        run(&target, "0.8.8-7", true).unwrap();
+        run(&target, &previous, true).unwrap();
         assert_eq!(hash(&fs::read(target).unwrap()), hash(&old));
     }
 }
