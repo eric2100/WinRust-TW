@@ -11,6 +11,7 @@ pub(crate) mod native;
 mod portable;
 #[allow(clippy::duplicate_mod)]
 mod fileop;
+mod rename_sink;
 mod clip;
 #[allow(clippy::duplicate_mod)]
 mod menu_util;
@@ -27,7 +28,7 @@ pub use fileop::{paste_items, fileop, move_as, copy_as, delete_recycle, rename};
 #[cfg(test)]
 pub use fileop::test_provider_conflicts;
 
-pub use clip::{start_thumbs, image, pad_group, clip_set, can_paste, can_paste_link, clip_get, clip_clear, clip_text, data_object_for};
+pub use clip::{start_thumbs, image, pad_group, clip_set, can_paste, can_paste_link, clip_get, clip_clear, clip_text, clip_text_get, data_object_for};
 
 pub use menu_util::{menu_msg, MenuChoice};
 #[cfg(test)]
@@ -39,7 +40,7 @@ pub(crate) use menu::{QuickState, menu_settings};
 #[cfg(test)]
 pub use menu::menu_dump;
 
-pub use drop_util::{drag, takes_files, open_with_files, create_shortcut};
+pub use drop_util::{drag, takes_files, open_with_files, create_shortcut, write_shortcut};
 pub use drop::register_drop;
 pub use tab_drop::register_tab_drop;
 

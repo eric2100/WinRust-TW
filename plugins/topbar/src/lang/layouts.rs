@@ -23,16 +23,49 @@ pub(super) unsafe fn choices(own: bool) -> (Vec<Choice>, Choice) {
     (list, (current, selected))
 }
 
+/// The keyboard hook takes Win+Space for the bar also next to Explorer, whose own switcher can stop reacting until Explorer
+/// is restarted. Explorer keeps the key only while `choices` could not tell every input method apart.
+pub(crate) static OWN_SWITCH: AtomicBool = AtomicBool::new(false);
+
+/// Every language has at most one text service (IME): several of them share a layout, and a layout request cannot pick one.
+pub(super) fn one_service_each(langs: &[u16], services: impl Fn(u16) -> usize) -> bool {
+    langs.iter().all(|&lang| services(lang) < 2)
+}
+
+/// Asked again when the window in front or its layout changes: an input method was added in Settings meanwhile.
+pub(super) unsafe fn update_own_switch(source: (isize, isize)) {
+    thread_local!(static ASKED: Cell<(isize, isize)> = const { Cell::new((0, 0)) });
+    if ASKED.replace(source) != source {
+        let mut langs: Vec<u16> = layouts().0.into_iter().map(|k| k as u16).collect();
+        langs.sort_unstable();
+        langs.dedup();
+        OWN_SWITCH.store(one_service_each(&langs, |lang| profile::enabled(lang).len()), Relaxed);
+    }
+}
+
 thread_local! {
     pub(crate) static LANG_TRY: Cell<(u32, usize, usize, isize)> = const { Cell::new((0, 0, 0, 0)) }; // (thread, layout before, layout asked for, window asked) of the last switch, checked by timer 7
 }
-use windows_sys::Win32::System::SystemServices::LANG_CHINESE;
+use windows_sys::Win32::{System::SystemServices::LANG_CHINESE, UI::Input::Ime::ImmGetDefaultIMEWnd};
 
 /// The installed keyboard layouts and the one the app in front uses.
 pub(crate) unsafe fn layouts() -> (Vec<HKL>, HKL) {
     let mut l: [HKL; 32] = [null_mut(); 32];
     let n = GetKeyboardLayoutList(32, l.as_mut_ptr()).clamp(0, 32) as usize;
     (l[..n].to_vec(), GetKeyboardLayout(input_thread(app_window())))
+}
+
+/// The thread whose layout window `w` types with. A console window reports the thread of the program inside it, which has no
+/// layout (0): its input runs in conhost, the owner of its IME window.
+pub(super) unsafe fn input_thread(w: HWND) -> u32 {
+    let tid = GetWindowThreadProcessId(w, null_mut());
+    if GetKeyboardLayout(tid).is_null() {
+        let ime = ImmGetDefaultIMEWnd(w);
+        if !ime.is_null() {
+            return GetWindowThreadProcessId(ime, null_mut());
+        }
+    }
+    tid
 }
 
 /// How an HKL points at a KLID: a direct 16-bit id (`%08X`), or a `Layout Id` to look up under Keyboard Layouts.
@@ -121,11 +154,36 @@ pub(crate) fn layout_short(klid: &str, lang_short: &str) -> String {
     keyboard_tag(klid).unwrap_or_else(|| lang_short.to_string())
 }
 
+/// A keyboard's short tag from its layout DLL: `KBDUK` → `UK`, `KBDROPR` → `ROP`.
+pub(super) fn keyboard_tag(klid: &str) -> Option<String> {
+    let file = winrust_common::reg::get_text(&klid_path(klid), "Layout File").unwrap_or_default();
+    let stem = file.rsplit(['\\', '/']).next().unwrap_or(&file);
+    let stem = stem.strip_suffix(".dll").or_else(|| stem.strip_suffix(".DLL")).unwrap_or(stem);
+    let body = stem.strip_prefix("KBD").or_else(|| stem.strip_prefix("kbd")).unwrap_or(stem);
+    let tag: String = body.chars().take(3).collect::<String>().to_uppercase();
+    (tag.len() >= 2).then_some(tag)
+}
+
 pub(super) fn lang_short_of(lang: u32) -> String {
     let mut b = [0u16; 16];
     let n = unsafe { GetLocaleInfoW(lang, 3, b.as_mut_ptr(), 16) }.max(1) as usize - 1; // LOCALE_SABBREVLANGNAME
     let s = String::from_utf16_lossy(&b[..n]).to_uppercase();
     if s == "ENU" { "ENG".into() } else { s }
+}
+
+/// The language's name as Windows' own switcher says it: by the tag it has in the user's language list, where a language
+/// chosen without a region ("ja") is not named after one ("Japanese", not "Japanese (Japan)").
+pub(super) fn language_name(lang: u16) -> String {
+    let listed = winrust_common::reg::get_multi(r"HKCU\Control Panel\International\User Profile", "Languages");
+    let tag = listed.into_iter().map(|t| wide(&t)).find(|t| unsafe { LocaleNameToLCID(t.as_ptr(), 0) } as u16 == lang);
+    let mut b = [0u16; 128];
+    let n = unsafe {
+        match tag {
+            Some(t) => GetLocaleInfoEx(t.as_ptr(), 2, b.as_mut_ptr(), 128), // LOCALE_SLOCALIZEDDISPLAYNAME
+            None => GetLocaleInfoW(lang.into(), 2, b.as_mut_ptr(), 128),
+        }
+    };
+    String::from_utf16_lossy(&b[..n.max(1) as usize - 1])
 }
 
 static LAYOUT_NAMES: Mutex<Vec<(usize, String, String)>> = Mutex::new(Vec::new());
@@ -160,24 +218,4 @@ pub(crate) unsafe fn layout_names(k: HKL) -> (String, String) {
         cache.push((key, pair.0.clone(), pair.1.clone()));
     }
     pair
-}
-
-use windows_sys::Win32::UI::Input::Ime::ImmGetDefaultIMEWnd;
-pub(super) unsafe fn input_thread(w: HWND) -> u32 {
-    let tid = GetWindowThreadProcessId(w, null_mut());
-    if GetKeyboardLayout(tid).is_null() {
-        let ime = ImmGetDefaultIMEWnd(w);
-        if !ime.is_null() {
-            return GetWindowThreadProcessId(ime, null_mut());
-        }
-    }
-    tid
-}
-pub(super) fn keyboard_tag(klid: &str) -> Option<String> {
-    let file = winrust_common::reg::get_text(&klid_path(klid), "Layout File").unwrap_or_default();
-    let stem = file.rsplit(['\\', '/']).next().unwrap_or(&file);
-    let stem = stem.strip_suffix(".dll").or_else(|| stem.strip_suffix(".DLL")).unwrap_or(stem);
-    let body = stem.strip_prefix("KBD").or_else(|| stem.strip_prefix("kbd")).unwrap_or(stem);
-    let tag: String = body.chars().take(3).collect::<String>().to_uppercase();
-    (tag.len() >= 2).then_some(tag)
 }

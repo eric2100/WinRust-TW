@@ -4,13 +4,7 @@
 use std::sync::atomic::{AtomicBool, AtomicI8, Ordering::Relaxed};
 use windows::Devices::Radios::{Radio, RadioKind, RadioState};
 use winrust_common::radios::switch;
-use windows_sys::{
-    Win32::{
-        System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS},
-        UI::{Accessibility::*, WindowsAndMessaging::*},
-    },
-    core::GUID,
-};
+use windows_sys::Win32::UI::{Accessibility::*, WindowsAndMessaging::*};
 
 const PERSONALIZE: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
 const THEME_KEYS: [&str; 2] = ["AppsUseLightTheme", "SystemUsesLightTheme"];
@@ -29,7 +23,7 @@ pub(crate) fn toggle_windows_theme() -> bool {
         set(0, apps);
         return false;
     }
-    std::thread::spawn(|| unsafe {
+    crate::shared::spawn(|| unsafe {
         let change = crate::wide("ImmersiveColorSet");
         SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, change.as_ptr() as isize, SMTO_ABORTIFHUNG, 200, std::ptr::null_mut());
     });

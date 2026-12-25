@@ -1,18 +1,22 @@
 //! rust-explorer: formatting, reading, diffing, and refreshing folder rows.
 
-use super::load::load_rows;
-use super::select::{selected, selection_indices};
-use super::{auto_sizes_marker, group_on, sort_and_regroup, sort_rows};
+use super::{auto_sizes_marker, group_by, sort_and_regroup, sort_rows};
 use crate::*;
 
-/// The list is sorted by Size and folder sizes keep arriving: sort again, with the selection and the focus kept on
-/// the same items (by name), so the chosen rows stay chosen when they move. The rows of folded date groups take
-/// part too (they are in `hidden`). Nothing to do in the thumbnail views, where sizes are not listed.
-/// False = a name box is open; its row must not move, so the caller tries again later.
+/// The list is sorted by Size and folder sizes keep arriving: sort again. Nothing to do in the thumbnail views, where
+/// sizes are not listed. False = a name box is open; its row must not move, so the caller tries again later.
 pub(crate) fn resort_by_size(list: HWND) -> bool {
     if ST.with_borrow(|st| st.thumbs || st.grouped_icons) { return true; }
     if unsafe { SendMessageW(list, LVM_GETEDITCONTROL, 0, 0) } != 0 { return false; }
-    let (sel, focus, asc) = ST.with_borrow(|st| {
+    let n = resort(list, 3, SORT_ASC.load(Relaxed));
+    if n > 0 { put(list, LVM_REDRAWITEMS, 0, n as isize - 1); }
+    true
+}
+
+/// Sorts the rows with the selection and the focus kept on the same items (by name), so the chosen rows stay chosen when
+/// they move. The rows of folded groups take part too (they are in `hidden`). Returns the number of rows.
+fn resort(list: HWND, col: usize, asc: bool) -> usize {
+    let (sel, focus) = ST.with_borrow(|st| {
         let mut sel = std::collections::HashSet::new();
         let mut i = -1isize;
         loop {
@@ -22,13 +26,12 @@ pub(crate) fn resort_by_size(list: HWND) -> bool {
         }
         let fi = put(st.list, LVM_GETNEXTITEM, usize::MAX, LVNI_FOCUSED as isize);
         let focus = usize::try_from(fi).ok().and_then(|i| st.rows.get(i)).filter(|r| !r.hdr).map(|r| r.name.clone());
-        (sel, focus, SORT_ASC.load(Relaxed))
+        (sel, focus)
     });
     let mut item: LVITEMW = unsafe { std::mem::zeroed() };
     item.stateMask = LVIS_SELECTED | LVIS_FOCUSED; // the old indices hold other rows now
     put(list, LVM_SETITEMSTATE, usize::MAX, &item as *const _ as isize);
-    let n = ST.with_borrow_mut(|st| sort_and_regroup(st, 3, asc));
-    if n == 0 { return true; }
+    let n = ST.with_borrow_mut(|st| sort_and_regroup(st, col, asc));
     ST.with_borrow(|st| {
         for (i, r) in st.rows.iter().enumerate() {
             let state = (if !r.hdr && sel.contains(&r.name) { LVIS_SELECTED } else { 0 })
@@ -39,8 +42,21 @@ pub(crate) fn resort_by_size(list: HWND) -> bool {
             put(list, LVM_SETITEMSTATE, i, &item as *const _ as isize);
         }
     });
+    n
+}
+
+/// Sorts what the list shows by a column, as a click on its header asks; search results stay too.
+pub(crate) fn sort_column(h: HWND, list: HWND, c: usize, asc: bool) {
+    SORT_COL.store(c, Relaxed);
+    SORT_ASC.store(asc, Relaxed);
+    if !desk() && !ui::searching() { folders::remember_sort(h, &cur_dir()); }
+    let n = resort(list, c, asc);
+    unsafe { ui::measure_columns(list, true) }; // the sort arrow moved: keep the widths the user set, widen if the arrow needs it
+    // a new era would also stop a search still streaming in; its list has no pictures to drop
+    if !search_live() { reset_thumbs(); }
+    if ST.with_borrow(|st| st.thumbs) { unsafe { ui::thumb_spacing(list) }; } // rows moved: fit their labels again
     put(list, LVM_REDRAWITEMS, 0, n as isize - 1);
-    true
+    if c == 3 && !desk() { calc_dir_folder_sizes(h, true, None); }
 }
 
 /// Explorer's "Type" column in short form: "File folder", "TXT file", "File".
@@ -68,24 +84,27 @@ pub(crate) fn date_text(ft: u64) -> String {
 }
 
 /// Rows of `dir`, folders first. Desktop mode merges the public desktop (absolute names) and hides hidden files.
-/// None = `dir` itself is unreadable. The rows carry their date group; headings are added by the caller.
-pub(crate) fn rows_of(dir: &PathBuf) -> Option<Vec<Row>> {
+/// None = `dir` itself is unreadable. The rows carry their group; headings are added by the caller.
+pub(crate) fn rows_of(dir: &PathBuf) -> Option<Vec<Row>> { rows_sorted(dir, (SORT_COL.load(Relaxed), SORT_ASC.load(Relaxed))) }
+
+/// The same in the order `(col, asc)`; for a plain folder also away from the UI thread.
+pub(super) fn rows_sorted(dir: &PathBuf, (col, asc): (usize, bool)) -> Option<Vec<Row>> {
     if this_pc(dir) { return Some(ui::drive_rows()); }
     if let Some(server) = unc_server(dir) { // bare \\server: its shares, like Explorer's network computer
         let mut rows: Vec<Row> = shares_of_cached(&server)?.into_iter().map(|name| Row { name, dir: true, size: 0, time: 0, icon: -1, thumb: -2, hdr: false, grp: -1 }).collect();
-        sort_rows(&mut rows, SORT_COL.load(Relaxed), SORT_ASC.load(Relaxed), false);
+        sort_rows(&mut rows, col, asc, None);
         return Some(rows);
     }
-    let grouped = group_on(dir);
+    let by = group_by(dir);
     if sh::is_portable(dir) {
         let mut rows: Vec<Row> = sh::portable_rows(dir)?.into_iter().map(|(name, folder)| Row { name, dir: folder, size: if folder { SIZE_UNKNOWN } else { 0 }, time: 0, icon: -1, thumb: -2, hdr: false, grp: -1 }).collect();
-        sort_rows(&mut rows, SORT_COL.load(Relaxed), SORT_ASC.load(Relaxed), false);
+        sort_rows(&mut rows, col, asc, None);
         return Some(rows);
     }
     if !desk() {
         if let Some((arc, inner)) = zipx::split_zip(dir) { // inside a .zip: its entries are the rows
             let mut rows: Vec<Row> = zipx::list_dir(&arc, &inner).ok()?.into_iter().map(|i| Row { name: i.name, dir: i.dir, size: i.size, time: zipx::dos_to_filetime(i.time), icon: -1, thumb: -2, hdr: false, grp: -1 }).collect();
-            sort_rows(&mut rows, SORT_COL.load(Relaxed), SORT_ASC.load(Relaxed), grouped);
+            sort_rows(&mut rows, col, asc, by);
             return Some(rows);
         }
     }
@@ -96,7 +115,7 @@ pub(crate) fn rows_of(dir: &PathBuf) -> Option<Vec<Row>> {
     // They are pinned on top in a fixed order and do not take part in the sort of the desktop's own rows (desk_sys.rs).
     let mut rows = vec![];
     for (n, d) in dirs.iter().enumerate() {
-        let Ok(rd) = fs::read_dir(d) else { if n == 0 { return None } else { continue } };
+        let Ok(rd) = exact::read_dir(d) else { if n == 0 { return None } else { continue } };
         for e in rd.flatten() {
             let m = e.metadata().ok();
             let m = if m.as_ref().is_none_or(|m| m.is_symlink() || (m.file_attributes() & 0x400 != 0)) {
@@ -105,12 +124,12 @@ pub(crate) fn rows_of(dir: &PathBuf) -> Option<Vec<Row>> {
                 m
             };
             if (desk() || !SHOW_HIDDEN.load(Relaxed)) && m.as_ref().is_some_and(|m| m.file_attributes() & 2 != 0) { continue; } // FILE_ATTRIBUTE_HIDDEN
-            let name = if n == 0 { e.file_name().to_string_lossy().into_owned() } else { e.path().to_string_lossy().into_owned() };
+            let name = if n == 0 { exact::show_name(&e.file_name()) } else { exact::show_name(e.path().as_os_str()) };
             rows.push(row(name, m.as_ref()));
         }
     }
     if !desk() { fill_known_sizes(dir, &mut rows); } // sizes found earlier this session: a tab opened again shows them at once
-    sort_rows(&mut rows, SORT_COL.load(Relaxed), SORT_ASC.load(Relaxed), grouped);
+    sort_rows(&mut rows, col, asc, by);
     if desk() { rows.splice(0..0, special_desktop_rows()); } // the pinned system rows, whatever the sort
     Some(rows)
 }
@@ -119,7 +138,7 @@ pub(crate) fn rows_of(dir: &PathBuf) -> Option<Vec<Row>> {
 /// Never call with ST borrowed: the list sends GETDISPINFO back into the window proc.
 pub(crate) fn changed_at(dir: &Path) -> Option<std::time::SystemTime> {
     if unc_server(dir).is_some() { return None; } // bare \\server: not a file-system folder, do not wait on the network
-    fs::metadata(dir).and_then(|m| m.modified()).ok()
+    exact::metadata(dir).and_then(|m| m.modified()).ok()
 }
 
 pub(super) fn rows_differ(shown: &[&Row], fresh: &[Row]) -> bool {
@@ -149,7 +168,7 @@ pub(crate) fn folder_names_for(dir: &Path, rows: &[Row], paths: &[PathBuf]) -> V
     if paths.is_empty() { return Vec::new(); }
     let wanted: std::collections::HashSet<_> = paths.iter().map(PathBuf::as_path).collect();
     rows.iter()
-        .filter(|r| r.dir && !r.hdr && wanted.contains(dir.join(&r.name).as_path()))
+        .filter(|r| r.dir && !r.hdr && wanted.contains(crate::exact::row_path(dir, &r.name).as_path()))
         .map(|r| (r.name.clone(), r.time))
         .collect()
 }
@@ -188,45 +207,3 @@ pub(crate) fn desk_rows_changed() -> bool {
     let Some(fresh) = rows_of(&dir) else { return true };
     rows_changed_from(&dir, &fresh)
 }
-
-/// A local folder's write time moves when something in it appears, vanishes or is renamed; polled, so no handle is held
-/// that would block renaming a parent or ejecting a drive.
-// shortcut: network folders (a dead share would stall the window) and FAT drives (no folder times) still need F5
-pub(crate) unsafe fn refresh_if_changed(h: HWND) { unsafe {
-    // a running copy / move / delete already owns the disks and reloads the list when it posts WM_JOB; polling the
-    // folder from the UI thread meanwhile queues metadata calls behind saturated I/O and freezes the window
-    if RENAMING.load(Relaxed) || jobs::busy() { return; }
-    let (list, dir) = ST.with_borrow(|st| (st.list, st.dir.clone()));
-    if ui::searching() || this_pc(&dir) || in_zip() || sh::is_portable(&dir) || dir.to_string_lossy().starts_with(r"\\") { return; }
-    let root: PathBuf = dir.components().take(2).collect();
-    if windows_sys::Win32::Storage::FileSystem::GetDriveTypeW(w(&root.to_string_lossy()).as_ptr()) == 4 { return; } // DRIVE_REMOTE
-    let now = changed_at(&dir);
-    if now == SEEN_CHANGE.get() { return; }
-    if ABSORB_POLLS.get() > 0 { // our own rename's folder time landing late: take it, do not reload
-        ABSORB_POLLS.set(ABSORB_POLLS.get() - 1);
-        SEEN_CHANGE.set(now);
-        return;
-    }
-    // not under a drag, an open menu or a name box: the next tick
-    let busy = !windows_sys::Win32::UI::Input::KeyboardAndMouse::GetCapture().is_null()
-        || IsWindowVisible(FindWindowW(w("#32768").as_ptr(), ptr::null())) != 0
-        || put(list, LVM_GETEDITCONTROL, 0, 0) != 0;
-    if busy { return; }
-    // A folder's write time can move without changing any visible row (hidden/temp files, metadata noise);
-    // skipping reload avoids wiping thumbnails and restarting folder-size walks every 1.5 s.
-    let Some(fresh) = rows_of(&dir) else { return };
-    if !rows_changed_from(&dir, &fresh) {
-        SEEN_CHANGE.set(now);
-        return;
-    }
-    // Only enumerate selected items when we actually need to replace the rows.
-    let paths = selected().2;
-    load_rows(h, dir, now, fresh);
-    let (list, again) = ST.with_borrow(|st| (st.list, selection_indices(&st.dir, &st.rows, &paths)));
-    for i in again {
-        let mut item: LVITEMW = std::mem::zeroed();
-        (item.stateMask, item.state) = (LVIS_SELECTED, LVIS_SELECTED);
-        put(list, LVM_SETITEMSTATE, i, &item as *const _ as isize);
-    }
-}}
-

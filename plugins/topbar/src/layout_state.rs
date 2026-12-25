@@ -4,7 +4,6 @@
 use super::*;
 
 pub(crate) const SW_CLIP_TIMER: usize = 9;
-pub(crate) const SW_OUTSIDE_TIMER: usize = 10; // Task View grid: a click elsewhere closes it (#863)
 
 
 pub(crate) struct WorkFit {
@@ -102,6 +101,9 @@ thread_local! {
 
 // ITaskbarList3::SetOverlayIcon on the Windows task band. Keep a copy; callers own the original.
 pub(crate) const SET_OVERLAY: u32 = WM_USER + 79;
+// ITaskbarList3::ThumbBarAddButtons / ThumbBarUpdateButtons on the task band we named in TaskbandHWND (#1813).
+pub(crate) const THUMBBAR_ADD: u32 = WM_USER + 76;
+pub(crate) const THUMBBAR_UPDATE: u32 = WM_USER + 77;
 // Explorer sends this to the first Shell_TrayWnd (ours) on each touchpad four-finger desktop switch. Answered or not, it must
 // arrive: while UIPI dropped it at the elevated bar, the swipe switched nothing (Ctrl+Win+arrows, which skip it, still did).
 pub(crate) const DESKTOP_SWIPE: u32 = WM_USER + 449;
@@ -197,9 +199,13 @@ pub(crate) unsafe fn tip_cx(l: &Layout, h: i32) -> i32 {
         POW_R | POW_S | POW_H | KEYB => l.power.0 + power_keys().iter().position(|&k| k == h).unwrap_or(0) as i32 * sc(32) + sc(16),
         CPU_METER => l.wid.0 + widgets::meter_width() / 2,
         LANG => l.sys.0 + sc(lang_slot()) / 2,
-        WIFI_I => l.sys.0 + sc(lang_slot()) + sc(SYS_WIFI) / 2,
-        VOL_I => l.sys.0 + sc(lang_slot()) + sc(SYS_WIFI) + sc(SYS_VOL) / 2,
-        BAT_I => l.sys.0 + sc(lang_slot()) + sc(SYS_WIFI) + sc(SYS_VOL) + sc(SYS_BAT) / 2,
+        WIFI_I => l.sys.0 + sc(lang_slot()) + sc(net_slot()) / 2,
+        VOL_I => l.sys.0 + sc(lang_slot()) + sc(net_slot()) + sc(SYS_VOL) / 2,
+        BAT_I => l.sys.0 + sc(lang_slot()) + sc(net_slot()) + sc(SYS_VOL) + sc(SYS_BAT) / 2,
+        DEV_I if mac_dock() => {
+            let st = mac::status().0;
+            l.sys.0 + (st.dev_cut + st.w) / 2
+        }
         DEV_I => l.sys.1 - sc(SYS_END + SYS_DEV * devbat::list().len() as i32) / 2,
         t if (TAPP..TAPP + 100).contains(&t) => l.apps.0 + (t - TAPP - i32::from(!tray::chevron_shown())).max(0) * sc(24) + sc(12),
         i => l.btn_pos(i) + l.btn_width(i) / 2,
@@ -226,7 +232,9 @@ pub(crate) unsafe fn appbar_new(hwnd: HWND) {
 
 pub(crate) const ATTENTION_CHANGED: u32 = WM_APP + 38;
 
-pub(crate) fn attention_mode() -> attention::Mode { attention::Mode::from_opt(opt(Opt::Attention)) }
+pub(crate) fn attention_mode() -> attention::Mode {
+    if quiet::on() { attention::Mode::Off } else { attention::Mode::from_opt(opt(Opt::Attention)) }
+}
 
 pub(crate) fn flash_phase() -> bool { attention_mode().lit(FLASH_ON.get()) }
 

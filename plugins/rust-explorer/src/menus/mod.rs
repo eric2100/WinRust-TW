@@ -37,7 +37,7 @@ pub(super) fn zip_menu(h: HWND, paths: &[PathBuf]) {
     let Some((arc, names)) = zip_names(paths) else { return };
     match id {
         1 => if let [p] = paths {
-            let is_dir = ST.with_borrow(|st| st.rows.iter().any(|r| r.dir && st.dir.join(&r.name) == *p));
+            let is_dir = ST.with_borrow(|st| st.rows.iter().any(|r| r.dir && crate::exact::row_path(&st.dir, &r.name) == *p));
             unsafe { activate(h, p.clone(), is_dir) };
         },
         2 => match materialize(&arc, &names) {
@@ -57,7 +57,7 @@ pub(super) fn zip_menu(h: HWND, paths: &[PathBuf]) {
 
 /// The short menu for the selection: WinRust's own, so it shows at once. `extra` = the items the long menu has on top,
 /// their labels are reused here. Returns `(picked_id, share_entries)` (id 0: none).
-pub(super) fn quick_menu(h: HWND, paths: &[PathBuf], extra: &[(u32, &str)], at: Option<POINT>, inject: impl FnOnce(HMENU)) -> (u32, Vec<share::ShareEntry>) {
+pub(super) fn quick_menu(h: HWND, paths: &[PathBuf], extra: &[(u32, &str)], shortcut: bool, at: Option<POINT>, inject: impl FnOnce(HMENU)) -> (u32, Vec<share::ShareEntry>) {
     let single = paths.len() == 1;
     unsafe {
         let m = CreatePopupMenu();
@@ -89,6 +89,7 @@ pub(super) fn quick_menu(h: HWND, paths: &[PathBuf], extra: &[(u32, &str)], at: 
         add(MENU_COPY, "\u{E8C8}", t!("Копировать", "Copy", ja: "コピー", pt: "Copiar", zh: "复制", es: "Copiar", de: "Kopieren", fr: "Copier", tr: "Kopyala", tw: "複製", uk: "Копіювати"));
         add(MENU_COPY_PATH, "\u{E71B}", copy_path_label());
         let share_entries = share::append_submenu(m, paths);
+        if shortcut { add(MENU_SHORTCUT, "\u{E71B}", create_shortcut_label()); } // Windows' own is in the long menu only (#1888)
         reuse(MENU_RENAME, "\u{E8AC}");
         add(MENU_DELETE, "\u{E74D}", t!("Удалить", "Delete", ja: "削除", pt: "Excluir", zh: "删除", es: "Eliminar", de: "Löschen", fr: "Supprimer", tr: "Sil", tw: "刪除", uk: "Видалити"));
         menu::sep(m);
@@ -100,10 +101,16 @@ pub(super) fn quick_menu(h: HWND, paths: &[PathBuf], extra: &[(u32, &str)], at: 
         reuse(MENU_PIN, "\u{E718}");
         menu::sep(m);
         reuse(MENU_CALC_SIZE, "\u{E9D9}");
+        reuse(MENU_CHECKSUM, "\u{E928}");
         add(MENU_PROPERTIES, "\u{E946}", properties_label());
         add(MENU_MORE, "\u{E712}", more_label());
         (menu::track_at(h, m, at) as u32, share_entries)
     }
+}
+
+/// The switch in the folder menu and in the desktop's View menu (#1425).
+pub(super) fn full_menu_label() -> &'static str {
+    t!("Полное меню Windows по правому щелчку", "Show the full Windows menu on right-click", ja: "右クリックで Windows の完全なメニューを表示", pt: "Mostrar o menu completo do Windows ao clicar com o botão direito", zh: "右键单击时显示完整的 Windows 菜单", es: "Mostrar el menú completo de Windows al hacer clic derecho", de: "Beim Rechtsklick das vollständige Windows-Menü anzeigen", fr: "Afficher le menu Windows complet au clic droit", tr: "Sağ tıklamada tam Windows menüsünü göster", tw: "按一下滑鼠右鍵時顯示完整的 Windows 功能表", ko: "마우스 오른쪽 단추를 클릭하면 전체 Windows 메뉴 표시", uk: "Повне меню Windows за правим клацанням")
 }
 
 /// (offers "Run as administrator", offers "Edit"), by extension: the types Windows registers those verbs for.
@@ -124,6 +131,22 @@ fn run_verb(h: HWND, path: &Path, verb: &str) {
     unsafe { ShellExecuteExW(&mut sei) }; // failures and a refused UAC prompt are reported by the Shell itself
 }
 
+/// The folder `item` is worked on in. A search hit lies anywhere, not in `dir`, the folder the search started from. Elsewhere it
+/// stays `dir`: the desktop also shows the public desktop's items, whose own folder needs an administrator.
+fn item_folder<'a>(dir: &'a Path, item: &'a Path, searching: bool) -> &'a Path {
+    if searching { item.parent().unwrap_or(dir) } else { dir }
+}
+
+#[cfg(test)]
+#[test]
+fn a_search_hit_is_worked_on_in_its_own_folder() {
+    let (root, hit) = (Path::new(r"C:\"), Path::new(r"C:\Users\me\Downloads\photos.zip"));
+    assert_eq!(item_folder(root, hit, true), Path::new(r"C:\Users\me\Downloads"));
+    assert_eq!(item_folder(Path::new(THIS_PC), hit, true), Path::new(r"C:\Users\me\Downloads"));
+    let (desktop, public) = (Path::new(r"C:\Users\me\Desktop"), Path::new(r"C:\Users\Public\Desktop\tool.zip"));
+    assert_eq!(item_folder(desktop, public, false), desktop);
+}
+
 /// The menu for the selection: the short one first, the shell's own behind "Show more options".
 pub(super) fn item_menu(h: HWND, dir: &Path, paths: &[PathBuf], at: Option<POINT>) {
     if zipx::split_zip(dir).is_some() { return zip_menu(h, paths); }
@@ -135,7 +158,9 @@ pub(super) fn item_menu(h: HWND, dir: &Path, paths: &[PathBuf], at: Option<POINT
     if !paths.is_empty() && code().is_some() && (paths.len() == 1 || paths.iter().all(|p| p.is_file())) {
         extra.insert(1, (MENU_CODE, code_label()));
     }
-    let here = match paths { [p] if p.is_dir() => p.as_path(), _ => dir };
+    let searching = ui::searching();
+    let own = paths.first().map_or(dir, |p| item_folder(dir, p, searching));
+    let here = match paths { [p] if p.is_dir() => p.as_path(), _ => own };
     if console_dir(here) {
         if wt().is_some() { extra.insert(1, (MENU_TERM, term_label())); }
         extra.splice(1..1, [(MENU_CMD_ADMIN, cmd_admin_label()), (MENU_PS_ADMIN, ps_admin_label())]);
@@ -154,6 +179,7 @@ pub(super) fn item_menu(h: HWND, dir: &Path, paths: &[PathBuf], at: Option<POINT
     if can_calc_folder_sizes(dir) && ST.with_borrow(|st| !folder_names_for(dir, &st.rows, paths).is_empty()) {
         extra.push((MENU_CALC_SIZE, calc_size_label()));
     }
+    if matches!(paths, [p] if p.is_file()) { extra.push((MENU_CHECKSUM, checksum::label())); }
     let extra = if jobs::busy() || paths.iter().any(sh::is_portable) { &[][..] } else { &extra[..] };
     // where the click was: the long menu opens at the same spot as the short one
     let at = at.or_else(|| unsafe {
@@ -162,11 +188,11 @@ pub(super) fn item_menu(h: HWND, dir: &Path, paths: &[PathBuf], at: Option<POINT
         Some(pt)
     });
     // Windows' menu waits for every extension before it shows. It comes first only when there is nothing of ours to offer
-    // (a phone, a running job) or with Shift, which asks for its extended verbs.
-    let picked = if extra.is_empty() || unsafe { GetKeyState(0x10) } < 0 {
+    // (a phone, a running job), with Shift, which asks for its extended verbs, or when the user prefers it (#1425).
+    let picked = if extra.is_empty() || unsafe { GetKeyState(0x10) } < 0 || full_menu_marker().exists() {
         sh::show(h, paths, extra, at, true)
     } else {
-        let (result, state) = sh::show_quick(h, paths, extra, at);
+        let (result, state) = sh::show_quick(h, paths, extra, can_make_shortcuts(paths, dir), at);
         match result {
             Ok(sh::MenuChoice::Custom(MENU_MORE)) => sh::show(h, paths, extra, at, true),
             Ok(sh::MenuChoice::Custom(id)) if share::is_share_id(id) => {
@@ -194,16 +220,22 @@ pub(super) fn item_menu(h: HWND, dir: &Path, paths: &[PathBuf], at: Option<POINT
         Ok(sh::MenuChoice::Paste) => {
             let target = match sh::paste_target(dir, paths) { Ok(p) => p, Err(e) => return warn(h, &e.message()) };
             paste(h, &target.to_owned());
-            reload(h);
+            after_job(h);
         }
         Ok(sh::MenuChoice::Shell { mutates }) => {
             if mutates { record_unsupported(); }
-            reload(h);
+            after_job(h);
         }
         Ok(sh::MenuChoice::Custom(MENU_LOCATION)) => if let Some(t) = link_target(&paths[0]) { show_in_folder(&t) },
         Ok(sh::MenuChoice::Custom(MENU_CALC_SIZE)) => {
             let items = ST.with_borrow(|st| folder_names_for(dir, &st.rows, paths));
             if !items.is_empty() { folder_sizes(h, dir.to_path_buf(), items, None); }
+        }
+        Ok(sh::MenuChoice::Custom(MENU_CHECKSUM)) => checksum::start(paths[0].clone()),
+        Ok(sh::MenuChoice::Custom(MENU_SHORTCUT)) => {
+            let made = make_shortcuts(h, paths, dir);
+            reload(h);
+            if !desk() && !made.is_empty() { unsafe { select_paths(&made); } }
         }
         Ok(sh::MenuChoice::Custom(MENU_PROPERTIES)) => properties_many(h, paths),
         Ok(sh::MenuChoice::Custom(MENU_WALLPAPER)) => set_wallpaper(h, &paths[0]),
@@ -222,13 +254,13 @@ pub(super) fn item_menu(h: HWND, dir: &Path, paths: &[PathBuf], at: Option<POINT
             }
         },
         Ok(sh::MenuChoice::Custom(MENU_ZIP)) => {
-            let base = if paths.len() == 1 { paths[0].file_stem().unwrap_or_default().to_string_lossy().into_owned() } else { dir.file_name().map_or("Archive".into(), |n| n.to_string_lossy().into_owned()) };
-            let dest = jobs::free_name(dir, &format!("{base}.zip"), false);
+            let base = if paths.len() == 1 { paths[0].file_stem().unwrap_or_default().to_string_lossy().into_owned() } else { own.file_name().map_or("Archive".into(), |n| n.to_string_lossy().into_owned()) };
+            let dest = jobs::free_name(own, &format!("{base}.zip"), false);
             jobs::zip(h as isize, paths.to_vec(), dest);
         }
-        Ok(sh::MenuChoice::Custom(MENU_EXTRACT)) => _ = jobs::extract(h as isize, paths.to_vec(), dir.to_path_buf()),
+        Ok(sh::MenuChoice::Custom(MENU_EXTRACT)) => _ = jobs::extract(h as isize, paths.iter().map(|p| (p.clone(), item_folder(dir, p, searching).to_path_buf())).collect()),
         Ok(sh::MenuChoice::Dismissed) | Err(_) if desk() => {} // keep the desktop selection when no command ran
-        _ => reload(h),
+        _ => after_job(h),
     }
 }
 

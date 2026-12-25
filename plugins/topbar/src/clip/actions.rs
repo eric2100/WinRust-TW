@@ -85,10 +85,12 @@ pub(super) unsafe fn complete(hw: HWND, kind: CompleteKind) {
             }
         }
         CompleteKind::Edit => {
-            if let Some(path) = crate::save_bitmap(piece, &app)
-                && !path.is_empty()
-            {
-                crate::open_editor(std::path::Path::new(&path));
+            // "To a file" is off: the editor still needs one, written before the clipboard takes the bitmap
+            let temp = (crate::opt(crate::Opt::ShotNoFile) != 0)
+                .then(|| std::env::temp_dir().join(format!("Screenshot {}.png", std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_millis()))))
+                .filter(|p| crate::encode(piece, p, "png"));
+            if let Some(path) = crate::shotcfg::edit_file(crate::save_bitmap(piece, &app), temp) {
+                crate::open_editor(&path);
             }
         }
         CompleteKind::Pin => {
@@ -154,6 +156,7 @@ pub(super) unsafe fn set_mode(hw: HWND, mode: Mode) {
         s.sel_pressed = false;
         s.sel_press_anim = None;
         s.strokes.clear();
+        s.undone.clear();
         s.active_stroke = None;
         s.drag = None;
         s.sel = if mode == Mode::Full { Some(full_rect(s)) } else { None };
@@ -187,14 +190,7 @@ pub(super) unsafe fn handle_sel_action(hw: HWND, act: SelAction) {
             SetTimer(hw, ANIM_TIMER, ANIM_TICK_MS, None);
             InvalidateRect(hw, null(), 0);
         }
-        SelAction::Undo => {
-            ST.with_borrow_mut(|slot| {
-                if let Some(s) = slot.as_mut() {
-                    s.strokes.pop();
-                }
-            });
-            InvalidateRect(hw, null(), 0);
-        }
+        SelAction::Undo => history_step(hw, false),
         SelAction::Clear => {
             ST.with_borrow_mut(|slot| {
                 if let Some(s) = slot.as_mut() {
@@ -202,6 +198,7 @@ pub(super) unsafe fn handle_sel_action(hw: HWND, act: SelAction) {
                     s.drag = None;
                     s.sel_bar_at = None;
                     s.strokes.clear();
+                    s.undone.clear();
                     s.active_stroke = None;
                     s.tool = None;
                     s.tool_anim = None;
@@ -236,3 +233,32 @@ pub(crate) unsafe fn text_notice(bar: HWND) {
     text::notice(bar);
 }
 
+
+fn transfer(from: &mut Vec<Stroke>, to: &mut Vec<Stroke>) -> bool {
+    let Some(stroke) = from.pop() else { return false };
+    to.push(stroke);
+    true
+}
+
+pub(super) unsafe fn history_step(hw: HWND, redo: bool) {
+    let changed = ST.with_borrow_mut(|slot| {
+        let Some(s) = slot.as_mut() else { return false };
+        if s.active_stroke.is_some() || s.drag.is_some() { return false; }
+        if redo { transfer(&mut s.undone, &mut s.strokes) }
+        else { transfer(&mut s.strokes, &mut s.undone) }
+    });
+    if changed { InvalidateRect(hw, null(), 0); }
+}
+
+#[test]
+fn redo_replays_strokes_in_original_order() {
+    let mut strokes = vec![Stroke::Pen(Vec::new()), Stroke::Rect((0,0), (20,10))];
+    let mut undone = Vec::new();
+    assert!(transfer(&mut strokes, &mut undone));
+    assert!(transfer(&mut strokes, &mut undone));
+    assert!(transfer(&mut undone, &mut strokes));
+    assert!(matches!(strokes[0], Stroke::Pen(_)));
+    assert!(transfer(&mut undone, &mut strokes));
+    assert!(matches!(strokes[1], Stroke::Rect(..)));
+    assert!(!transfer(&mut undone, &mut strokes));
+}

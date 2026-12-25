@@ -1,4 +1,4 @@
-use super::eval::{FUNCS, bases, categories, clean, convert, eval, show};
+use super::{eval::{FUNCS, categories, clean, convert, show, calc}, num::Num};
 use crate::gui::*;
 use std::cell::{Cell, RefCell};
 use winrust_common::t;
@@ -28,7 +28,7 @@ pub(super) const EXTRA0: usize = 200; // SCI or PROG
 
 thread_local! {
     pub(super) static MODE: Cell<Mode> = const { Cell::new(Mode::Standard) };
-    pub(super) static STORED: Cell<f64> = const { Cell::new(0.0) };
+    pub(super) static STORED: Cell<Num> = Cell::default();
     pub(super) static MAIN_H: Cell<isize> = const { Cell::new(0) };
     pub(super) static LINES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) }; // results, as the history list shows them
 }
@@ -49,9 +49,9 @@ pub(super) fn equals(h: HWND) {
     if s.is_empty() {
         return;
     }
-    match eval(&s) {
+    match calc(&s) {
         Some(v) => {
-            let r = show(v);
+            let r = v.show();
             if r != s {
                 let line = format!("{s} = {r}");
                 send(item(HISTORY), LB_INSERTSTRING, 0, w(&line).as_ptr() as isize);
@@ -59,18 +59,18 @@ pub(super) fn equals(h: HWND) {
             }
             put(&r);
         }
-        None => info(h, t!("Не получается посчитать", "Cannot calculate that", tw: "無法計算此算式", uk: "Не вдається обчислити")),
+        None => info(h, t!("Не получается посчитать", "Cannot calculate that", tw: "無法計算此算式", uk: "Не вдається обчислити", es: "No se puede calcular eso")),
     }
 }
 
 pub(super) fn update() {
-    let v = eval(&text(item(FIELD)));
+    let v = calc(&text(item(FIELD)));
     if MODE.get() == Mode::Programmer {
-        set_text(item(BASES), &v.map_or(String::new(), bases));
+        set_text(item(BASES), &v.map_or(String::new(), Num::bases));
     }
     if MODE.get() == Mode::Converter {
         let sel = |id| send(item(id), CB_GETCURSEL, 0, 0).max(0) as usize;
-        let out = v.map_or(String::new(), |v| show(convert(sel(CAT), v, sel(FROM), sel(TO))));
+        let out = v.map_or(String::new(), |v| show(convert(sel(CAT), v.v, sel(FROM), sel(TO))));
         set_text(item(RESULT), &out);
     }
 }
@@ -158,21 +158,27 @@ pub(super) fn press(h: HWND, key: &str) {
         "=" => equals(h),
         "⌫" => put(&s.chars().take(s.chars().count().saturating_sub(1)).collect::<String>()),
         "±" => put(&s.strip_prefix("-(").and_then(|r| r.strip_suffix(')')).map_or_else(|| format!("-({s})"), str::to_string)),
-        "MC" => STORED.set(0.0),
-        "MR" => put(&format!("{s}{}", show(STORED.get()))),
+        "MC" => STORED.set(Num::default()),
+        "MR" => put(&format!("{s}{}", STORED.get().show())),
         "M+" | "M−" => {
-            if let Some(v) = eval(&s) {
-                STORED.set(STORED.get() + if key == "M+" { v } else { -v });
+            if let Some(v) = calc(&s) {
+                let m = STORED.get();
+                STORED.set(if key == "M+" { m.add(v) } else { m.sub(v) });
             }
         }
         k if FUNCS.contains(&k) || k == "exp" => put(&format!("{s}{k}(")),
         "A" | "B" | "C " | "D" | "E" | "F" => {
-            // a hex digit starts a 0x literal when none is open
-            let open = s.rfind("0x").is_some_and(|i| s[i + 2..].chars().all(|c| c.is_ascii_hexdigit()));
-            put(&format!("{s}{}{}", if open { "" } else { "0x" }, key.trim().to_lowercase()));
+            put(&with_hex_digit(&s, &key.trim().to_lowercase()));
         }
         k => put(&format!("{s}{k}")),
     }
+}
+
+/// `s` with a hex digit typed after it: it continues the open 0x literal, or makes one of the digits before it (1, F = 0x1f).
+pub(super) fn with_hex_digit(s: &str, digit: &str) -> String {
+    if s.rfind("0x").is_some_and(|i| s[i + 2..].chars().all(|c| c.is_ascii_hexdigit())) { return format!("{s}{digit}"); }
+    let head = s.trim_end_matches(|c: char| c.is_ascii_digit());
+    format!("{head}0x{}{digit}", &s[head.len()..])
 }
 
 pub(super) unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -203,7 +209,7 @@ pub(super) unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
             let r = ctl(h, "EDIT", "", (ES_RIGHT | ES_READONLY) as u32, WS_EX_CLIENTEDGE, RESULT);
             send(r, WM_SETFONT, font("Segoe UI", 20) as usize, 1);
             fill_units();
-            menu(h, &[(t!("Режим", "Mode", tw: "模式", uk: "Режим"), &[(10, t!("Обычный\tCtrl+1", "Standard\tCtrl+1", tw: "標準\tCtrl+1", uk: "Звичайний\tCtrl+1")), (11, t!("Инженерный\tCtrl+2", "Scientific\tCtrl+2", tw: "工程\tCtrl+2", uk: "Інженерний\tCtrl+2")), (12, t!("Программист\tCtrl+3", "Programmer\tCtrl+3", tw: "程式設計師\tCtrl+3", uk: "Програміст\tCtrl+3")), (13, t!("Конвертер\tCtrl+4", "Converter\tCtrl+4", tw: "單位轉換器\tCtrl+4", uk: "Конвертер\tCtrl+4"))])]);
+            menu(h, &[(t!("Режим", "Mode", tw: "模式", uk: "Режим", es: "Modo"), &[(10, t!("Обычный\tCtrl+1", "Standard\tCtrl+1", tw: "標準\tCtrl+1", uk: "Звичайний\tCtrl+1", es: "Estándar\tCtrl+1")), (11, t!("Инженерный\tCtrl+2", "Scientific\tCtrl+2", tw: "工程\tCtrl+2", uk: "Інженерний\tCtrl+2", es: "Científica\tCtrl+2")), (12, t!("Программист\tCtrl+3", "Programmer\tCtrl+3", tw: "程式設計師\tCtrl+3", uk: "Програміст\tCtrl+3", es: "Programador\tCtrl+3")), (13, t!("Конвертер\tCtrl+4", "Converter\tCtrl+4", tw: "單位轉換器\tCtrl+4", uk: "Конвертер\tCtrl+4", es: "Conversor\tCtrl+4"))])]);
         }
         WM_SIZE => layout(h),
         WM_SETFOCUS => {

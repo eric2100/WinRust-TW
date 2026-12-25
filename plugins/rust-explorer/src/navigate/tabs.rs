@@ -1,43 +1,15 @@
 use crate::*;
-use super::{cur_dir, put, tab_text};
+use super::{closed, cur_dir, put, tab_text};
 #[cfg(test)]
 use super::{col, w};
 
-fn active_list() -> Option<HWND> {
+pub(super) fn active_list() -> Option<HWND> {
     if desk() || ui::searching() { return None; }
     let list = ST.with_borrow(|st| st.list);
     (!list.is_null()).then_some(list)
 }
 
-impl Tab {
-    pub(super) fn remember(&mut self, path: PathBuf, scroll: TabScroll) {
-        self.scroll_history.retain(|(p, _)| *p != path);
-        self.scroll_history.push_front((path, scroll));
-        self.scroll_history.truncate(64);
-    }
-
-    pub(super) fn recall(&self, path: &Path) -> Option<TabScroll> {
-        self.scroll_history.iter().find(|(p, _)| p == path).map(|(_, s)| *s)
-    }
-}
-
-pub(crate) fn remember_before_load() {
-    if ui::searching() { return; }
-    if let Some(scroll) = tab_scroll() {
-        ST.with_borrow_mut(|st| {
-            if let Some(t) = st.tabs.get_mut(st.active).filter(|t| t.dir == st.dir) {
-                t.remember(st.dir.clone(), scroll);
-            }
-        });
-    }
-}
-
-pub(crate) fn recall_after_load() {
-    let scroll = ST.with_borrow(|st| st.tabs.get(st.active)?.recall(&st.dir));
-    if let (Some(list), Some(s)) = (active_list(), scroll) { restore_tab_scroll(list, s); }
-}
-
-fn tab_scroll() -> Option<TabScroll> {
+pub(super) fn tab_scroll() -> Option<TabScroll> {
     let list = active_list()?;
     match put(list, LVM_GETVIEW, 0, 0) as u32 {
         LV_VIEW_DETAILS => Some(TabScroll::DetailsTop(put(list, LVM_GETTOPINDEX, 0, 0) as i32)),
@@ -49,7 +21,7 @@ fn tab_scroll() -> Option<TabScroll> {
     }
 }
 
-fn save_tab_view() -> Option<TabScroll> {
+pub(super) fn save_tab_view() -> Option<TabScroll> {
     let scroll = tab_scroll();
     // A phone's display names are not stable item identities; search results can span folders.
     let paths = (!desk() && !ui::searching() && cur_dir().is_absolute() && !in_zip()).then(|| selected().2);
@@ -60,7 +32,7 @@ fn save_tab_view() -> Option<TabScroll> {
     scroll
 }
 
-fn restore_details_top(list: HWND, target: i32) {
+pub(super) fn restore_details_top(list: HWND, target: i32) {
     let count = put(list, LVM_GETITEMCOUNT, 0, 0) as i32;
     if count <= 0 { return; }
     let current = put(list, LVM_GETTOPINDEX, 0, 0) as i32;
@@ -82,7 +54,7 @@ fn restore_icon_y(list: HWND, target_y: i32) {
     if dy != 0 { put(list, LVM_SCROLL, 0, dy as isize); }
 }
 
-fn restore_tab_scroll(list: HWND, scroll: TabScroll) {
+pub(super) fn restore_tab_scroll(list: HWND, scroll: TabScroll) {
     let view = put(list, LVM_GETVIEW, 0, 0) as u32;
     match (view, scroll) {
         (LV_VIEW_DETAILS, TabScroll::DetailsTop(top)) => restore_details_top(list, top),
@@ -91,7 +63,7 @@ fn restore_tab_scroll(list: HWND, scroll: TabScroll) {
     }
 }
 
-fn restore_tab_view(i: usize) {
+pub(super) fn restore_tab_view(i: usize) {
     let (scroll, paths) = ST.with_borrow_mut(|st| {
         let tab = &mut st.tabs[i];
         (tab.scroll, tab.selected.take())
@@ -116,7 +88,7 @@ pub(crate) fn tab_new() {
     wm::NETWORK_NAV.bump();
     let scroll = save_tab_view();
     let tab = ST.with_borrow_mut(|st| {
-        st.tabs.push(Tab { scroll, ..Tab::new(st.dir.clone()) });
+        st.tabs.push(Tab { dir: st.dir.clone(), scroll, selected: None });
         st.active = st.tabs.len() - 1;
         st.tab
     });
@@ -243,18 +215,15 @@ pub(crate) fn tab_select(h: HWND, i: usize) {
 
 pub(crate) fn tab_close(h: HWND) {
     let (count, active) = ST.with_borrow(|st| (st.tabs.len(), st.active));
-    if count == 1 {
-        unsafe { SendMessageW(h, WM_CLOSE, 0, 0) };
-    } else {
-        tab_close_at(h, active);
-    }
+    if count == 1 { unsafe { SendMessageW(h, WM_CLOSE, 0, 0) }; } else { tab_close_at(h, active); }
 }
 
 /// Closes tab `i` (the last one stays). The listing changes only when the active tab was the one closed.
 pub(crate) fn tab_close_at(h: HWND, i: usize) {
+    save_tab_view(); // Ctrl+Shift+T brings the tab back as it was left
     let (tab, was_active) = ST.with_borrow_mut(|st| {
         if st.tabs.len() < 2 || i >= st.tabs.len() { return (st.tab, None); }
-        st.tabs.remove(i);
+        closed::remember(i, st.tabs.remove(i));
         let before = st.active;
         st.active = if i < before { before - 1 } else { before.min(st.tabs.len() - 1) };
         (st.tab, Some(i == before))

@@ -5,12 +5,32 @@ mod layout;
 mod hit;
 
 pub(crate) use types::{Mode, Tool, TopAction, SelAction, Handle, DragKind, Rect, RectF, Stroke, TopBarLayout, SelBarLayout};
-pub(crate) use layout::{ease_out_cubic, anim_offset, lerp_rect, indicator_rect, top_bar_layout, sel_bar_layout, dim_chip_rect};
+pub(crate) use layout::{ease_out_cubic, anim_offset, lerp_rect, indicator_rect, top_bar_layout, selection_layout, dim_chip_rect};
 pub(crate) use hit::{hit_top_bar, hit_sel_bar, top_rect, sel_tool_rect, hit_handle, apply_resize, apply_move, pin_aspect_rect, window_at, arrow_wings};
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn sel_bar_layout(sel: Rect, bounds: Rect, top: Rect, video: bool, undo: bool, scale: f32) -> SelBarLayout {
+        selection_layout(sel, bounds, top, video, undo, scale, &[])
+    }
+
+    #[test]
+    fn custom_order_moves_hit_targets_and_leaves_video_alone() {
+        use SelAction::{Copy, Edit, Pin};
+        let screen = Rect { left: 0, top: 0, right: 1400, bottom: 900 };
+        let top = top_bar_layout(screen, 1.0).bar;
+        let order = [(Copy, true), (Edit, false), (Pin, true)];
+        let bar = selection_layout(screen, screen, top, false, false, 1.0, &order);
+        assert!(!bar.items.iter().any(|p| p.0 == Edit));
+        let i = bar.items.iter().position(|p| p.0 == Copy).unwrap();
+        assert_eq!(bar.items[i + 1].0, Pin);
+        let r = bar.items[i].1;
+        assert_eq!(hit_sel_bar(&bar, (r.left + 1, r.top + 1)), Some(Copy));
+        assert_eq!(selection_layout(screen, screen, top, true, false, 1.0, &order).items,
+                   sel_bar_layout(screen, screen, top, true, false, 1.0).items);
+    }
 
     #[test]
     fn top_bar_centers_on_primary_and_hits_every_mode() {
@@ -97,6 +117,13 @@ mod tests {
     fn pin_aspect_ratio_and_dim_chip_outside_vs_fullscreen() {
         let r = pin_aspect_rect(8, Rect { left: 10, top: 20, right: 414, bottom: 300 }, 400, 200);
         assert_eq!((r.w(), r.h()), (404, 204));
+        let size = |w: i32, (sw, sh)| {
+            let r = pin_aspect_rect(8, Rect { left: 0, top: 0, right: w, bottom: 40 }, sw, sh);
+            (r.w() - 4, r.h() - 4)
+        };
+        assert_eq!(size(604, (1200, 60)), (1200, 60)); // a line of text keeps its shape instead of growing to 64 px high
+        assert_eq!(size(10, (400, 200)), (128, 64));
+        assert_eq!(size(10, (20, 10)), (64, 32));
 
         let bounds = Rect { left: 0, top: 0, right: 1920, bottom: 1080 };
         let tb = top_bar_layout(bounds, 1.0);

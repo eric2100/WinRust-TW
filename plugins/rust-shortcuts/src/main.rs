@@ -56,7 +56,7 @@ fn focus_existing(arg: &str) -> bool {
 }
 
 fn main() {
-    let arg = std::env::args().nth(1).unwrap_or_default();
+    let arg = winrust_common::launch::args().nth(1).unwrap_or_default();
     if focus_existing(&arg) {
         return;
     }
@@ -92,7 +92,7 @@ fn main() {
             ..zeroed()
         };
         RegisterClassW(&wc);
-        let title = wide(t!("Горячие клавиши WinRust", "WinRust Shortcuts", ja: "WinRust ショートカット", pt: "Atalhos da WinRust", zh: "WinRust 快捷键设置", tw: "WinRust 快速鍵", uk: "Гарячі клавіші WinRust"));
+        let title = wide(t!("Горячие клавиши WinRust", "WinRust Shortcuts", ja: "WinRust ショートカット", pt: "Atalhos da WinRust", zh: "WinRust 快捷键设置", es: "Atajos de WinRust", tw: "WinRust 快速鍵", uk: "Гарячі клавіші WinRust"));
         let hwnd = CreateWindowExW(
             0,
             cls.as_ptr(),

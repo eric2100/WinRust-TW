@@ -37,7 +37,7 @@ impl Panel for Editor {
         match w {
             14 => {
                 if let Some(p) = winrust_picker::choose(u.h, "EXE|*.exe|", || unsafe {
-                    crate::openwith::native_program(u.h, "EXE")
+                    crate::openwith::pick_program(u.h)
                 }) {
                     u.set(13, &p.to_string_lossy());
                     if u.text(11).is_empty() {

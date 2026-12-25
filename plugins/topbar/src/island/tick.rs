@@ -10,14 +10,19 @@ pub(super) unsafe fn watch(t: u64) {
         let rang = s.timer_end != 0 && t >= s.timer_end;
         if rang {
             s.timer_end = 0;
-            s.flash(G_TIMER, t!("Таймер закончился", "Timer finished", tw: "計時器時間到", zh: "计时结束", uk: "Таймер завершився").to_string(), -1, 6000);
+            s.flash(G_TIMER, t!("Таймер закончился", "Timer finished", tw: "計時器時間到", zh: "计时结束", es: "Temporizador terminado", uk: "Таймер завершився").to_string(), -1, 6000);
         }
         rang
     });
     if rang {
         windows_sys::Win32::System::Diagnostics::Debug::MessageBeep(0x40);
     }
-    if !hud_on() {
+    if !alerting() {
+        // what changes meanwhile is no news once they are on again
+        ST.with_borrow_mut(|s| {
+            (s.vol, s.ac, s.bright) = (None, None, None);
+            s.out.clear();
+        });
         return;
     }
     // The bar reads the volume once a second and whenever it changes it itself: that copy costs nothing. Asking the
@@ -39,7 +44,7 @@ pub(super) unsafe fn watch(t: u64) {
                 s.out = name;
             } else if s.vol.is_some_and(|old| old != v) && !open {
                 if v.1 {
-                    s.flash(G_MUTE, t!("Без звука", "Muted", tw: "已靜音", zh: "已静音", uk: "Без звуку").to_string(), -1, 1600);
+                    s.flash(G_MUTE, t!("Без звука", "Muted", tw: "已靜音", zh: "已静音", es: "Silenciado", uk: "Без звуку").to_string(), -1, 1600);
                 } else {
                     s.flash(vol_glyph(v.0), String::new(), v.0, 1600);
                 }
@@ -48,7 +53,7 @@ pub(super) unsafe fn watch(t: u64) {
         }
         let plugged = pct >= 0 && s.ac.is_some_and(|a| a != ac);
         if plugged && !open {
-            let what = if ac { t!("Заряжается", "Charging", tw: "充電中", zh: "正在充电", uk: "Заряджається") } else { t!("От батареи", "On battery", tw: "使用電池", zh: "使用电池", uk: "Від батареї") };
+            let what = if ac { t!("Заряжается", "Charging", tw: "充電中", zh: "正在充电", es: "Cargando", uk: "Заряджається") } else { t!("От батареи", "On battery", tw: "使用電池", zh: "使用电池", es: "Con batería", uk: "Від батареї") };
             s.flash(if ac { "\u{E83E}" } else { "\u{E83F}" }, format!("{what} {pct}%"), -1, 2400);
         }
         if pct >= 0 {
@@ -76,7 +81,7 @@ pub(super) unsafe fn step(fs: bool) -> bool {
     let playing = m.as_ref().is_some_and(|m| m.playing);
     let t = now();
     let cov = covered();
-    let show = hud_on();
+    let show = alerting();
     let (hwnd, moving, draw, alert) = ST.with_borrow_mut(|s| {
         // a new track is named for a moment
         let title = m.as_ref().map(|m| m.title.clone()).unwrap_or_default();
@@ -84,7 +89,7 @@ pub(super) unsafe fn step(fs: bool) -> bool {
             s.flash(G_NOTE, title.clone(), -1, 2600);
         }
         s.track = title;
-        if s.hud.as_ref().is_some_and(|h| t >= h.until) {
+        if s.hud.as_ref().is_some_and(|h| h.expired(t)) {
             s.hud = None;
             s.dirty = true;
         }
@@ -99,8 +104,9 @@ pub(super) unsafe fn step(fs: bool) -> bool {
         let wide = playing && !timer;
         let (tw, th) = dims(size, wide, m.is_some());
         // real elapsed time: a late WM_TIMER must not slow the animation down (clamped after a rest)
-        let dt = (t.saturating_sub(s.last_frame) as f32 / 1000.0).clamp(0.004, 0.05) * speed();
-        s.last_frame = t;
+        // Instant, not the tick count: that one only moves every 16 ms, and frames come closer than that
+        let at = std::time::Instant::now();
+        let dt = s.last_frame.replace(at).map_or(0.016, |last| (at - last).as_secs_f32().clamp(0.001, 0.05)) * speed();
         let animate = winrust_common::motion::enabled();
         let ta = match size {
             _ if fs => 0.0,
@@ -111,7 +117,7 @@ pub(super) unsafe fn step(fs: bool) -> bool {
         if animate {
             (s.w, s.vw) = spring(s.w, s.vw, tw, dt);
             (s.h, s.vh) = spring(s.h, s.vh, th, dt);
-            s.alpha += (ta - s.alpha) * 0.3;
+            s.alpha += (ta - s.alpha) * (1.0 - 0.7f32.powf(dt / speed() / 0.016)); // 0.3 per 16 ms, at any frame rate
             if (s.alpha - ta).abs() < 0.01 {
                 s.alpha = ta;
             }

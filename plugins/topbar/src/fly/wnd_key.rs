@@ -5,7 +5,9 @@ use super::*;
 pub(super) unsafe fn on_key(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM, k: Kind) -> LRESULT {
     match msg {
         WM_KEYDOWN if wp as u16 == VK_ESCAPE => {
-            if k == Kind::Cal && REM_TEXT.with_borrow(|t| !t.is_empty()) {
+            if k == Kind::Cal && quick_time::dismiss() {
+                OVER.set(None);
+            } else if k == Kind::Cal && REM_TEXT.with_borrow(|t| !t.is_empty()) {
                 REM_TEXT.set(String::new()); // Esc clears the field first, the next one closes
             } else if k == Kind::Start && OPEN_PIN_GROUP.get().is_some() {
                 close_pin_group(hw, false); // Esc closes the group pop-up (and cancels any rename)
@@ -85,6 +87,7 @@ pub(super) unsafe fn on_key(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM, k: Kind)
                 return 0; // handled in WM_KEYDOWN(VK_ESCAPE)
             } else if k == Kind::Cal && !CAL_MINI.get() {
                 // typing in the calendar goes to the reminder field (the month alone has none)
+                quick_time::dismiss();
                 REM_PAST.set(false);
                 match c {
                     13 => {
@@ -98,8 +101,8 @@ pub(super) unsafe fn on_key(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM, k: Kind)
                 handle_group_rename_char(hw, c);
             } else if k == Kind::Wifi && PASS.with_borrow(|p| p.is_some()) {
                 if c == 13 {
-                    if let Some((i, p)) = PASS.take() {
-                        NETS.with_borrow(|n| wifi_join(&n[i], &p));
+                    if let Some((i, p, g)) = PASS.take() {
+                        NETS.with_borrow(|n| wifi_join(&n[i], &p, &g));
                     }
                 } else if let Some(p) = PASS.with_borrow_mut(|p| p.as_mut().map(|p| &mut p.1 as *mut String)) {
                     let p = &mut *p;
@@ -127,6 +130,9 @@ pub(super) unsafe fn on_key(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM, k: Kind)
                 if c == 13 {
                     if style() == i18n::style::Style::Win7 && POWER_MENU.get() {
                         POWER_MENU.set(false); // Enter closes the power menu, it does not launch a row behind it
+                    } else if asks_power() {
+                        CONFIRM.set(-1); // the same for the power question: nothing behind it starts, and nothing is switched off by accident
+                        OVER.set(None);
                     } else if !crate::mac() && OPEN_PIN_GROUP.get().is_some() {
                         if activate_pin_group_sel() {
                             close();

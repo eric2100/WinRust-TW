@@ -26,7 +26,7 @@ pub(crate) struct Drive { pub(crate) root: String, pub(crate) title: String, pub
 thread_local! { pub(crate) static DRIVES: RefCell<Vec<Drive>> = const { RefCell::new(Vec::new()) }; }
 
 pub(crate) fn drive_inventory() -> Vec<Drive> {
-    use windows_sys::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW};
+    use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW};
     let mut drives = Vec::new();
     unsafe {
         let mask = GetLogicalDrives();
@@ -36,11 +36,11 @@ pub(crate) fn drive_inventory() -> Vec<Drive> {
             let root = format!("{letter}:\\");
             let path = w(&root);
             let (kind, icon) = match GetDriveTypeW(path.as_ptr()) {
-                2 => (t!("Съёмный диск", "Removable drive", ja: "リムーバブル ドライブ", pt: "Unidade removível", zh: "可移动驱动器", tw: "卸除式磁碟機", uk: "Знімний диск"), SIID_DRIVEREMOVE),
+                2 => (t!("Съёмный диск", "Removable drive", ja: "リムーバブル ドライブ", pt: "Unidade removível", zh: "可移动驱动器", es: "Unidad extraíble", tw: "卸除式磁碟機", uk: "Знімний диск"), SIID_DRIVEREMOVE),
                 3 => (t!("Локальный диск", "Local disk", ja: "ローカル ディスク", pt: "Disco local", zh: "本地磁盘", es: "Disco local", de: "Lokaler Datenträger", fr: "Disque local", tr: "Yerel disk", tw: "本機磁碟", uk: "Локальний диск"), SIID_DRIVEFIXED),
-                4 => (t!("Сетевой диск", "Network drive", ja: "ネットワーク ドライブ", pt: "Unidade de rede", zh: "网络驱动器", tw: "網路磁碟機", uk: "Мережевий диск"), SIID_DRIVENET),
-                5 => (t!("Оптический диск", "Optical drive", ja: "光学ドライブ", pt: "Unidade ótica", zh: "光驱", tw: "光碟機", uk: "Оптичний дисковод"), SIID_DRIVECD),
-                6 => (t!("RAM-диск", "RAM disk", ja: "RAM ディスク", pt: "Disco RAM", zh: "内存盘", tw: "RAM 磁碟", uk: "RAM-диск"), SIID_DRIVEFIXED),
+                4 => (t!("Сетевой диск", "Network drive", ja: "ネットワーク ドライブ", pt: "Unidade de rede", zh: "网络驱动器", es: "Unidad de red", tw: "網路磁碟機", uk: "Мережевий диск"), SIID_DRIVENET),
+                5 => (t!("Оптический диск", "Optical drive", ja: "光学ドライブ", pt: "Unidade ótica", zh: "光驱", es: "Unidad óptica", tw: "光碟機", uk: "Оптичний дисковод"), SIID_DRIVECD),
+                6 => (t!("RAM-диск", "RAM disk", ja: "RAM ディスク", pt: "Disco RAM", zh: "内存盘", es: "Disco RAM", tw: "RAM 磁碟", uk: "RAM-диск"), SIID_DRIVEFIXED),
                 _ => continue,
             };
             // Do not query a network share's metadata: an unavailable share can stall the UI.
@@ -49,10 +49,7 @@ pub(crate) fn drive_inventory() -> Vec<Drive> {
             if icon != SIID_DRIVENET && GetVolumeInformationW(path.as_ptr(), label.as_mut_ptr(), label.len() as u32,
                 ptr::null_mut(), ptr::null_mut(), ptr::null_mut(), ptr::null_mut(), 0) != 0
             {
-                let (mut free, mut total) = (0u64, 0u64);
-                if GetDiskFreeSpaceExW(path.as_ptr(), &mut free, &mut total, ptr::null_mut()) != 0 && total > 0 {
-                    cap = Some((free, total));
-                }
+                cap = capacity(&root);
             }
             let mut label = wstr(label.as_ptr());
             if icon == SIID_DRIVENET {
@@ -60,7 +57,8 @@ pub(crate) fn drive_inventory() -> Vec<Drive> {
                 let (local, mut remote) = (w(&format!("{letter}:")), [0u16; 300]);
                 let mut len = remote.len() as u32;
                 if windows_sys::Win32::NetworkManagement::WNet::WNetGetConnectionW(local.as_ptr(), remote.as_mut_ptr(), &mut len) == 0 {
-                    label = share_title(&wstr(remote.as_ptr())).unwrap_or_default();
+                    let remote = wstr(remote.as_ptr());
+                    label = share_label(&remote).or_else(|| share_title(&remote)).unwrap_or_default();
                 }
             }
             let name = if label.is_empty() { kind } else { &label };
@@ -74,10 +72,54 @@ pub(crate) fn drive_inventory() -> Vec<Drive> {
     drives
 }
 
+/// (free, total) bytes of the drive with root `root`; None when Windows cannot tell.
+fn capacity(root: &str) -> Option<(u64, u64)> {
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    let (mut free, mut total) = (0u64, 0u64);
+    let ok = unsafe { GetDiskFreeSpaceExW(w(root).as_ptr(), &mut free, &mut total, ptr::null_mut()) };
+    (ok != 0 && total > 0).then_some((free, total))
+}
+
+/// Takes the new capacity of each drive that had one, true if any changed. A drive without one is not asked: a network
+/// share can stall the UI, and an empty reader gets its own refresh when a card goes in. A failed read keeps the old value.
+fn update_capacity(drives: &mut [Drive], read: impl Fn(&str) -> Option<(u64, u64)>) -> bool {
+    let mut changed = false;
+    for d in drives.iter_mut().filter(|d| d.cap.is_some()) {
+        if let Some(cap) = read(&d.root).filter(|&c| d.cap != Some(c)) {
+            d.cap = Some(cap);
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Free space moves while the window is open (#1746): reads it again for the drive rows and the left pane.
+/// True if something changed, so that the caller repaints the list.
+pub(crate) fn refresh_capacity() -> bool {
+    if !DRIVES.with_borrow_mut(|drives| update_capacity(drives, capacity)) { return false; }
+    NAV.with_borrow_mut(|nav| {
+        for it in nav.iter_mut().filter(|it| it.cap.is_some()) {
+            if let Some((_, _, cap)) = it.path.to_str().and_then(drive_info) { it.cap = cap; }
+        }
+    });
+    nav_dirty();
+    true
+}
+
 /// `\\server\share` as Explorer names a mapped drive: `share (\\server)`.
 pub(crate) fn share_title(remote: &str) -> Option<String> {
     let (server, share) = remote.strip_prefix(r"\\")?.trim_end_matches('\\').split_once('\\')?;
     (!server.is_empty() && !share.is_empty()).then(|| format!(r"{share} (\\{server})"))
+}
+
+/// The name the user gave a mapped drive in Explorer (#1932). It is kept per share, not per letter.
+fn share_label(remote: &str) -> Option<String> {
+    winrust_common::reg::get_text(&share_label_key(remote), "_LabelFromReg").filter(|l| !l.trim().is_empty())
+}
+
+/// Explorer names the share's key after its path, with `#` for each `\`: `\\nas\leo` -> `##nas#leo`.
+fn share_label_key(remote: &str) -> String {
+    format!(r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\MountPoints2\{}", remote.trim_end_matches('\\').replace('\\', "#"))
 }
 
 /// System image-list index of a drive root's own icon (`root` is a NUL-terminated wide string); -1 = the shell has none.
@@ -138,6 +180,7 @@ pub fn nav_init(h: HWND) {
     if let Some(p) = onedrive().filter(|_| !onedrive_hidden()) {
         v.push(NavItem { title: "OneDrive".into(), path: p, glyph: ONEDRIVE_GLYPH, cap: None });
     }
+    if recent_allowed() { v.push(NavItem { title: recent_label().into(), path: RECENT.into(), glyph: "\u{E823}", cap: None }); }
     v.push(NavItem { title: t!("Корзина", "Recycle Bin", ja: "ごみ箱", pt: "Lixeira", zh: "回收站", es: "Papelera de reciclaje", de: "Papierkorb", fr: "Corbeille", tr: "Geri Dönüşüm Kutusu", tw: "資源回收筒", ko: "휴지통", uk: "Кошик").into(), path: PathBuf::from(crate::BIN), glyph: "\u{E74D}", cap: None });
     v.push(NavItem { title: pc_label().into(), path: THIS_PC.into(), glyph: "\u{E7F4}", cap: None });
     let drives = drive_inventory();
@@ -158,6 +201,8 @@ pub fn nav_init(h: HWND) {
 
 /// Not a folder: the left-pane row that opens the "Map network drive" dialog.
 pub const MAPDRIVE: &str = "::mapdrive";
+/// A row of the pane that is no folder: nothing can be dropped on it and it has no menu.
+pub fn command_row(p: &Path) -> bool { p.as_os_str() == MAPDRIVE || p.as_os_str() == RECENT }
 
 pub fn nav_path(i: usize) -> Option<PathBuf> {
     NAV.with_borrow(|n| n.get(i).map(|x| x.path.clone()).filter(|p| !p.as_os_str().is_empty()))
@@ -174,5 +219,32 @@ mod share_title_tests {
     fn a_mapped_drive_is_named_like_in_explorer() {
         assert_eq!(super::share_title(r"\\nas\leo").as_deref(), Some(r"leo (\\nas)"));
         assert_eq!(super::share_title(r"\\nas"), None);
+    }
+
+    #[test]
+    fn a_share_s_own_name_is_read_from_its_key() {
+        for remote in [r"\\nas\leo", r"\\nas\leo\"] {
+            assert!(super::share_label_key(remote).ends_with(r"\Explorer\MountPoints2\##nas#leo"));
+        }
+        assert!(super::share_label_key(r"\\nas\leo\photos").ends_with(r"\##nas#leo#photos"));
+    }
+}
+
+#[cfg(test)]
+mod capacity_tests {
+    use super::{Drive, update_capacity};
+
+    fn drive(root: &str, cap: Option<(u64, u64)>) -> Drive {
+        Drive { root: root.into(), title: String::new(), kind: "", cap, icon: 0, sys: -1 }
+    }
+
+    #[test]
+    fn only_drives_with_a_capacity_are_read_again() {
+        let mut drives = vec![drive("C:\\", Some((50, 100))), drive("N:\\", None)];
+        assert!(update_capacity(&mut drives, |root| { assert_eq!(root, "C:\\"); Some((40, 100)) }));
+        assert_eq!((drives[0].cap, drives[1].cap), (Some((40, 100)), None));
+        assert!(!update_capacity(&mut drives, |_| Some((40, 100)))); // the same: nothing to repaint
+        assert!(!update_capacity(&mut drives, |_| None)); // a failed read keeps what is shown
+        assert_eq!(drives[0].cap, Some((40, 100)));
     }
 }

@@ -1,12 +1,17 @@
 //! topbar: a bar on every other monitor (#124), like Windows 11's: Start, the same pins and windows, the clock, and the
-//! tray icons chosen for that monitor (#305). The system group stays on the main bar.
-//! shortcut: always horizontal (a side bar or the dock is a plain strip here), no tooltips
+//! tray icons chosen for that monitor (#305). The system group stays on the main bar. With the Oxid style it is the main
+//! dock itself, drawn a second time (dock.rs).
+//! shortcut: always horizontal (a side bar is a plain strip here), no tooltips
 //! or previews; a button with several windows steps through them. A right click opens the same menus as on the primary
 //! bar (app menu, the bar menu, Start, the clock), over this bar at the click.
 use super::*;
 use super::workarea::{bar_rect, work};
 use windows_sys::Win32::Graphics::Gdi::{EnumDisplayMonitors, HMONITOR, MONITORINFOEXW, MonitorFromPoint};
 use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI, SetThreadDpiAwarenessContext};
+
+mod dock; // the Oxid dock on these monitors
+mod dock_mouse;
+pub(crate) use dock::{hides, icon_for, lent, tick};
 
 thread_local! {
     pub(super) static FRAMES: RefCell<HashMap<HWND, Cell<FrameBuf>>> = RefCell::new(HashMap::new());
@@ -70,7 +75,7 @@ pub(crate) unsafe fn follow_hidden() {
     sync();
     let hide = ours_to_hide();
     for t in tray().into_iter().skip(1).filter(|t| !t.is_null() && !hide.contains(t) && !on_bar_monitor(*t)) {
-        ShowWindow(t, SW_SHOWNA);
+        give_back(t, OLD_STATE.get());
     }
     hide_taskbar_if_shown();
     refresh_windows(); // the buttons follow at once: that display's windows move to the primary bar or back to their own
@@ -97,12 +102,12 @@ pub(crate) fn set_enabled(on: bool) {
     let _ = if on { std::fs::remove_file(off_marker()) } else { std::fs::write(off_marker(), "1") };
     if !on {
         for &t in unsafe { tray() }.iter().skip(1).filter(|&&t| !unsafe { hidden_at(t) || on_bar_monitor(t) }) {
-            unsafe { ShowWindow(t, SW_SHOWNA) }; // our bars go: explorer's own come back on those monitors (not on a display without a taskbar, nor under the main bar)
+            unsafe { give_back(t, OLD_STATE.get()) }; // our bars go: explorer's own come back on those monitors (not on a display without a taskbar, nor under the main bar)
         }
     }
 }
 
-pub(super) fn bars() -> Vec<(HWND, [i32; 4])> {
+pub(crate) fn bars() -> Vec<(HWND, [i32; 4])> {
     BARS.with_borrow(|b| b.clone())
 }
 

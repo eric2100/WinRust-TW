@@ -34,6 +34,17 @@ pub(crate) unsafe fn run_cmd(hwnd: HWND, label: &str, cmd: Cmd) {
                     security::remove_exclusion(path);
                 }
             }
+            Cmd::RemoveVideo(path) => {
+                if once_more(label) {
+                    match live::remove(std::path::Path::new(&path)) {
+                        Ok(()) => {
+                            APP.with_borrow_mut(|a| a.pages = pages());
+                            say(t!("Видео удалено", "Video removed", ja: "動画を削除しました", pt: "Vídeo removido", zh: "视频已删除", es: "Vídeo eliminado", de: "Video entfernt", fr: "Vidéo supprimée", tr: "Video kaldırıldı", tw: "影片已移除", ko: "동영상이 제거되었습니다", uk: "Відео видалено").into());
+                        }
+                        Err(e) => say(e),
+                    }
+                }
+            }
             // never removes: a second click used to unpair the headset someone was trying to connect (#768)
             Cmd::BtDevice(id) => {
                 if bt::state().paired.iter().any(|d| d.id == id && d.connected) {
@@ -71,7 +82,7 @@ pub(crate) unsafe fn run_cmd(hwnd: HWND, label: &str, cmd: Cmd) {
                 match winrust_common::style::set_custom_ui_font(&name) {
                     Ok(()) => {
                         sync_ui_font_row(hwnd);
-                        say(tf!("Шрифт изменён: {}", "UI font changed: {}", zh: "界面字体已改为 {}", tw: "介面字型已變更：{}", uk: "Шрифт змінено: {}", name));
+                        say(tf!("Шрифт изменён: {}", "UI font changed: {}", zh: "界面字体已改为 {}", es: "Fuente de la interfaz cambiada: {}", tw: "介面字型已變更：{}", uk: "Шрифт змінено: {}", name));
                     }
                     Err(e) => say(e),
                 }
@@ -81,7 +92,7 @@ pub(crate) unsafe fn run_cmd(hwnd: HWND, label: &str, cmd: Cmd) {
             match winrust_common::style::set_custom_ui_font("") {
                 Ok(()) => {
                     sync_ui_font_row(hwnd);
-                    say(t!("Шрифт интерфейса сброшен", "UI font reset to default", zh: "界面字体已恢复默认", tw: "介面字型已重設為預設值", uk: "Шрифт інтерфейсу скинуто").into());
+                    say(t!("Шрифт интерфейса сброшен", "UI font reset to default", zh: "界面字体已恢复默认", es: "Fuente de la interfaz restablecida a la predeterminada", tw: "介面字型已重設為預設值", uk: "Шрифт інтерфейсу скинуто").into());
                 }
                 Err(e) => say(e),
             }
@@ -89,6 +100,7 @@ pub(crate) unsafe fn run_cmd(hwnd: HWND, label: &str, cmd: Cmd) {
         Cmd::Wallpaper => {
                         if sys::pick_wallpaper(hwnd).is_ok() {
                             winrust_common::live_wallpaper::off();
+                            winrust_common::wallpaper::end_slideshow();
                             say(t!("Обои изменены", "Wallpaper changed", zh: "壁纸已更换", ja: "壁紙を変更しました", pt: "Plano de fundo alterado", es: "Fondo de pantalla cambiado", de: "Hintergrundbild geändert", fr: "Fond d’écran modifié", tr: "Duvar kâğıdı değiştirildi", tw: "桌布已變更", uk: "Шпалери змінено").into());
                         }
                     }
@@ -132,9 +144,9 @@ pub(crate) unsafe fn run_cmd(hwnd: HWND, label: &str, cmd: Cmd) {
                     Cmd::OpenShortcuts(tool) => {
                         if !winrust_common::shortcuts::open_tool(tool) {
                             if winrust_common::shortcuts::open_file_in_notepad() {
-                                say(t!("rust-shortcuts не установлен — файл shortcuts.txt открыт в Блокноте.", "rust-shortcuts is not installed — opened shortcuts.txt in Notepad.", ja: "rust-shortcuts が未導入のため、shortcuts.txt をメモ帳で開きました。", pt: "rust-shortcuts não está instalado — shortcuts.txt aberto no Bloco de Notas.", zh: "未安装 rust-shortcuts，已用记事本打开 shortcuts.txt。", tw: "尚未安裝 rust-shortcuts，已用記事本開啟 shortcuts.txt。", uk: "rust-shortcuts не встановлено — файл shortcuts.txt відкрито в Блокноті.").into());
+                                say(t!("rust-shortcuts не установлен — файл shortcuts.txt открыт в Блокноте.", "rust-shortcuts is not installed — opened shortcuts.txt in Notepad.", ja: "rust-shortcuts が未導入のため、shortcuts.txt をメモ帳で開きました。", pt: "rust-shortcuts não está instalado — shortcuts.txt aberto no Bloco de Notas.", zh: "未安装 rust-shortcuts，已用记事本打开 shortcuts.txt。", es: "rust-shortcuts no está instalado; se abrió shortcuts.txt en el Bloc de notas.", tw: "尚未安裝 rust-shortcuts，已用記事本開啟 shortcuts.txt。", uk: "rust-shortcuts не встановлено — файл shortcuts.txt відкрито в Блокноті.").into());
                             } else {
-                                say(t!("Установите rust-shortcuts через установщик WinRust.", "Install rust-shortcuts from the WinRust setup.", ja: "WinRust セットアップから rust-shortcuts をインストールしてください。", pt: "Instale o rust-shortcuts pelo instalador da WinRust.", zh: "请先通过 WinRust 安装程序安装 rust-shortcuts。", tw: "請透過 WinRust 安裝程式安裝 rust-shortcuts。", uk: "Установіть rust-shortcuts через інсталятор WinRust.").into());
+                                say(t!("Установите rust-shortcuts через установщик WinRust.", "Install rust-shortcuts from the WinRust setup.", ja: "WinRust セットアップから rust-shortcuts をインストールしてください。", pt: "Instale o rust-shortcuts pelo instalador da WinRust.", zh: "请先通过 WinRust 安装程序安装 rust-shortcuts。", es: "Instala rust-shortcuts desde el instalador de WinRust.", tw: "請透過 WinRust 安裝程式安裝 rust-shortcuts。", uk: "Установіть rust-shortcuts через інсталятор WinRust.").into());
                             }
                         }
                     }
@@ -173,7 +185,7 @@ pub(crate) unsafe fn run_cmd(hwnd: HWND, label: &str, cmd: Cmd) {
                         ping();
                     }
                     Cmd::PickUpdate(id) => wu::pick(&id),
-                    Cmd::Uninstall(..) | Cmd::BtDevice(_) | Cmd::Restore(_) | Cmd::RemoveExclusion(_) => {}
+                    Cmd::Uninstall(..) | Cmd::BtDevice(_) | Cmd::Restore(_) | Cmd::RemoveExclusion(_) | Cmd::RemoveVideo(_) => {}
                 }
             }
         }

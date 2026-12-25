@@ -1,6 +1,7 @@
 //! topbar flyouts: shared thread-local state, menu item type, and quick-state helpers.
 
 use super::*;
+use windows_sys::core::GUID;
 
 thread_local! {
     pub(super) static READING: Cell<Option<u32>> = const { Cell::new(None) };
@@ -14,16 +15,15 @@ thread_local! {
     pub(super) static CAL: Cell<(i32, i32)> = const { Cell::new((2026, 1)) };
     pub(super) static SELDAY: Cell<(i32, i32, i32)> = const { Cell::new((0, 0, 0)) }; // the day clicked in the month; 0 = today
     pub(super) static REM_TEXT: RefCell<String> = const { RefCell::new(String::new()) }; // the reminder being typed
-    pub(super) static REM_PAST: Cell<bool> = const { Cell::new(false) }; // the last Add was refused: that time has passed
+    pub(super) static REM_PAST: Cell<bool> = const { Cell::new(false) }; // the last Add was refused: that time has passed, or there is none such
     pub(super) static NETS: RefCell<Vec<Net>> = const { RefCell::new(Vec::new()) };
-    pub(super) static CONN: RefCell<Option<Conn>> = const { RefCell::new(None) };
     pub(super) static NO_ACCESS: Cell<bool> = const { Cell::new(false) };
     pub(super) static NET_READY: Cell<bool> = const { Cell::new(false) };
     pub(super) static BRIGHT: Cell<i32> = const { Cell::new(-1) }; // -1 = no controllable display
-    pub(super) static PASS: RefCell<Option<(usize, String)>> = const { RefCell::new(None) };
+    pub(super) static PASS: RefCell<Option<(usize, String, GUID)>> = const { RefCell::new(None) }; // the password being typed: network, text, adapter to join with
     pub(super) static NOTE: RefCell<String> = const { RefCell::new(String::new()) };
-    pub(super) static CONNECTING: RefCell<Option<(String, u64)>> = const { RefCell::new(None) }; // the network being joined and since when: its row animates
-    pub(super) static CTX: RefCell<Option<(String, i32, i32, u64)>> = const { RefCell::new(None) }; // Wi-Fi right-click menu: network (by name: the list reorders), x, y (px), opened at
+    pub(super) static CONNECTING: RefCell<Option<(String, u64, GUID)>> = const { RefCell::new(None) }; // the network being joined, since when and by which adapter: its row animates
+    pub(super) static CTX: RefCell<Option<(String, GUID, i32, i32, u64)>> = const { RefCell::new(None) }; // Wi-Fi right-click menu: network (by name and adapter: the list reorders), x, y (px), opened at
     pub(super) static QUERY: RefCell<String> = const { RefCell::new(String::new()) };
     pub(super) static QUERY_GEN: Cell<u64> = const { Cell::new(0) };
     pub(super) static PINNED_GEN: Cell<u64> = const { Cell::new(0) };
@@ -40,7 +40,7 @@ thread_local! {
     pub(super) static DRAG: Cell<u8> = const { Cell::new(0) }; // 0 none, 1 volume slider, 2 brightness slider
     pub(super) static MENU_X: Cell<i32> = const { Cell::new(0) };
     pub(super) static CAL_MINI: Cell<bool> = const { Cell::new(false) }; // the calendar shows the month alone (opened from the island's date)
-    pub(super) static CONFIRM: Cell<i32> = const { Cell::new(-1) }; // 0..4 (the power index) while Start asks "really?", else -1
+    pub(super) static CONFIRM: Cell<i32> = const { Cell::new(-1) }; // 0..5 (the power index) while Start asks "really?", else -1
     pub(super) static POWER_MENU: Cell<bool> = const { Cell::new(false) }; // Win7 Start: the shut-down button's arrow opened the power menu
     pub(super) static FIN: Cell<(i32, i32)> = const { Cell::new((0, 0)) }; // where the open flyout rests
     pub(super) static FIN_TOP: Cell<bool> = const { Cell::new(false) }; // fixed top rather than fixed bottom on resize
@@ -69,18 +69,20 @@ pub(super) static LOOSE_WORK: OnceLock<(Mutex<Option<(u64, String, isize)>>, Con
 
 pub(super) struct NetworkSnapshot {
     pub(super) nets: Vec<Net>,
-    pub(super) conn: Option<Conn>,
     pub(super) denied: bool,
 }
 
 // ---------- geometry ----------
 
 
+/// One row of a menu flyout: a label (with a window's icon when it stands for a window), a dim keyboard hint on the right,
+/// a dot when it is the current choice, red when it destroys something, a separator line above it when `sep`. With `sub` it
+/// is a taller row of two lines, its icon or tag in a column at the left, lit like a tile of the quick panel when current.
 pub struct MItem {
-    pub sub: String,
-    pub tag: (String, String),
     pub icon: HICON,
     pub label: String,
+    pub sub: String,
+    pub tag: (String, String), // the short name a two-line row shows without an icon, and what tells it from its namesakes
     pub hint: std::borrow::Cow<'static, str>,
     pub on: bool,
     pub danger: bool,
@@ -210,7 +212,7 @@ pub(super) fn night_step_label(k: u32) -> String {
 /// without the focus, so it never lost it and stayed on screen with no way to close it: once its window shows, the bar
 /// brings it to the front, and a click anywhere else then hides it as from its own tray icon.
 pub(super) fn focus_when_shown(title: &'static str) {
-    std::thread::spawn(move || unsafe {
+    crate::shared::spawn(move || unsafe {
         for _ in 0..40 {
             std::thread::sleep(std::time::Duration::from_millis(100));
             let w = FindWindowW(wide("Chrome_WidgetWin_1").as_ptr(), wide(title).as_ptr());

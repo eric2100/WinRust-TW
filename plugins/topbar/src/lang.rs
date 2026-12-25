@@ -8,17 +8,31 @@ mod layouts;
 mod menu;
 mod worker;
 
-pub(crate) use layouts::{layouts, layout_names, LANG_TRY};
+pub(crate) use layouts::{layouts, layout_names, LANG_TRY, OWN_SWITCH};
 #[cfg(test)]
-use layouts::{KlidHint, klid_hint, layout_short};
-pub(crate) use menu::{lang_menu, own_foreground, next_lang};
-pub(crate) use worker::{lang_target, LangRetry, lang_retry, set_lang, init, stop, refresh_lang, lang_ready, LANG_LABEL, SIG};
+use layouts::{KlidHint, keyboard_tag, klid_hint, layout_short, one_service_each};
+pub(crate) use menu::{lang_menu, own_foreground, next_lang, preview_picker};
+#[cfg(test)]
+use menu::row_to_mark;
+pub(crate) use worker::{lang_target, LangRetry, lang_retry, set_lang, init, stop, refresh_lang, lang_ready, LANG_LABEL, SIG, LANG_FAST_MS};
+#[cfg(test)]
+#[cfg(test)]
+use worker::{is_chinese, poll_ms};
 #[cfg(test)]
 use worker::{IMC_GETCONVERSIONMODE, IMC_GETOPENSTATUS, LANG_MISS_LIMIT, LANG_SOURCE, chinese_mode, update_language_label};
 
 #[cfg(test)]
 mod tests {
     use super::{KlidHint, keyboard_tag, klid_hint, layout_short};
+
+    #[test]
+    fn only_a_chinese_ime_or_a_polled_drag_needs_the_fast_tick() {
+        let hkl = |id: usize| super::is_chinese(id as _);
+        assert!(hkl(0x0804_0804) && hkl(0x0404_0404) && !hkl(0x0409_0409) && !hkl(0x0411_0411));
+        assert_eq!(super::poll_ms(true, false), super::LANG_FAST_MS);
+        assert_eq!(super::poll_ms(false, true), super::LANG_FAST_MS);
+        assert!(super::poll_ms(false, false) > super::LANG_FAST_MS);
+    }
 
     #[test]
     fn klid_hint_uses_layout_half_not_only_language() {
@@ -114,27 +128,3 @@ fn the_open_picker_marks_the_input_method_switched_to() {
     assert_eq!(row_to_mark(&rows, &"us", &"us"), None, "nothing was switched: the mark stays");
     assert_eq!(row_to_mark(&rows, &"us", &"french"), None, "added after the menu opened: it has no row");
 }
-
-/// The keyboard hook takes Win+Space for the bar also next to Explorer, whose own switcher can stop reacting until Explorer
-/// is restarted. Explorer keeps the key only while `choices` could not tell every input method apart.
-pub(crate) static OWN_SWITCH: AtomicBool = AtomicBool::new(false);
-
-/// Every language has at most one text service (IME): several of them share a layout, and a layout request cannot pick one.
-fn one_service_each(langs: &[u16], services: impl Fn(u16) -> usize) -> bool {
-    langs.iter().all(|&lang| services(lang) < 2)
-}
-
-/// Asked again when the window in front or its layout changes: an input method was added in Settings meanwhile.
-unsafe fn update_own_switch(source: (isize, isize)) {
-    thread_local!(static ASKED: Cell<(isize, isize)> = const { Cell::new((0, 0)) });
-    if ASKED.replace(source) != source {
-        let mut langs: Vec<u16> = layouts().0.into_iter().map(|k| k as u16).collect();
-        langs.sort_unstable();
-        langs.dedup();
-        OWN_SWITCH.store(one_service_each(&langs, |lang| profile::enabled(lang).len()), Relaxed);
-    }
-}
-
-
-pub(crate) use menu::picker;
-#[cfg(test)] use {menu::row_to_mark, layouts::keyboard_tag};

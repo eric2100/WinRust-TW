@@ -20,6 +20,8 @@ pub(super) unsafe fn autoscroll(h: HWND, on: bool, x: i32, y: i32) {
     }
 }
 
+thread_local!(pub(super) static SPACE_USED: Cell<bool> = const { Cell::new(false) }); // the last key was a Space that switched a row: its character is not for the search
+
 /// The next row the keyboard can stand on after `from`, downwards or upwards; stays put at the ends.
 pub(super) fn step(live: &[bool], from: Option<usize>, down: bool) -> Option<usize> {
     let mut i = from;
@@ -107,7 +109,8 @@ pub(super) unsafe fn activate(h: HWND, i: usize, opt: Option<usize>) {
     if bar_settings_locked() && SEC.get() != 7 {
         return; // the policy forbids changing bar settings
     }
-    let Some(r) = current_rows().into_iter().nth(i).filter(Row::live) else { return };
+    let rows = page();
+    let Some(r) = rows.get(i).filter(|r| r.live()) else { return };
     let armed = ARMED.replace(false);
     if r.confirm && !armed {
         ARMED.set(true);
@@ -123,7 +126,7 @@ pub(super) unsafe fn activate(h: HWND, i: usize, opt: Option<usize>) {
 }
 
 pub(super) unsafe fn key(h: HWND, vk: u16) {
-    let rs = current_rows();
+    let rs = page();
     let live: Vec<bool> = rs.iter().map(Row::live).collect();
     let n = sections().len();
     FOCUS.set(FOCUS.get().filter(|&i| i < live.len())); // a deleted template took its row away
@@ -170,6 +173,7 @@ pub(super) unsafe fn key(h: HWND, vk: u16) {
         }
         // Space switches too — unless it belongs to the search: typing there never runs a row
         VK_SPACE if !IN_SIDE.get() && !SEARCH_F.get() && Q.with_borrow(|q| q.is_empty()) => {
+            SPACE_USED.set(true);
             if let Some(i) = FOCUS.get() {
                 activate(h, i, None);
             }
@@ -194,11 +198,16 @@ pub(super) unsafe fn hit(x: i32, y: i32) -> Option<Hit> {
     HITS.with_borrow(|v| pick(v, x, y))
 }
 
+/// Hover follows the rectangles being painted. The last frame's hits still serve clicks
+/// and tell us whether a pointer move needs a repaint.
+pub(super) fn over(r: &RECT, pointer: Option<(i32, i32)>) -> bool {
+    pointer.is_some_and(|(x, y)| x >= r.left && x < r.right && y >= r.top && y < r.bottom)
+}
+
 /// What is under (x, y). A chip lies inside its row's rectangle, and the row alone does nothing on a row of choices,
 /// so a chip wins whatever order the rectangles were recorded in (#414, #420, #432).
 pub(super) fn pick(v: &[(RECT, Hit)], x: i32, y: i32) -> Option<Hit> {
-    let inside = |r: &RECT| x >= r.left && x < r.right && y >= r.top && y < r.bottom;
-    let mut under = v.iter().rev().filter(|(r, _)| inside(r)).map(|&(_, h)| h);
+    let mut under = v.iter().rev().filter(|(r, _)| over(r, Some((x, y)))).map(|&(_, h)| h);
     let first = under.next()?;
     Some(if matches!(first, Hit::Chip(..)) { first } else { under.find(|h| matches!(h, Hit::Chip(..))).unwrap_or(first) })
 }

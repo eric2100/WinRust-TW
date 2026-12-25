@@ -45,6 +45,7 @@ pub(super) unsafe fn render(hwnd: HWND, m: Option<&crate::quick::Media>, alert: 
     let (iy, ih) = if notch() { (0.0, h as f32 - inset) } else { (inset, h as f32 - 2.0 * inset) };
     gp_rounded(dc, inset, iy, w as f32 - 2.0 * inset, ih, (radius - 2.0 * inset).max(1.0), notch(), 0xFF00_0000 | dib(bg));
     SetBkMode(dc, TRANSPARENT as i32);
+    winrust_common::dwrite::begin_text_frame(dc, w, h); // one pass for all the labels: an open frame draws a dozen
     let fonts = island_fonts(zoom);
     let top_pad = if notch() { scaled(NOTCH_EXTRA as i32) } else { 0 };
     let mid = top_pad + (h - top_pad) / 2;
@@ -59,11 +60,11 @@ pub(super) unsafe fn render(hwnd: HWND, m: Option<&crate::quick::Media>, alert: 
         // what the button under the pointer does, in the place of the second line
         let label: Option<String> = match hot {
             Some(Btn::Seek) => m.filter(|m| m.len > 0).map(|m| format!("{} / {}", mmss(pos_now(m)), mmss(m.len))),
-            Some(Btn::Mute) => Some(if muted { t!("Включить звук", "Unmute", tw: "取消靜音", zh: "取消静音", uk: "Увімкнути звук") } else { t!("Выключить звук", "Mute", tw: "靜音", zh: "静音", uk: "Вимкнути звук") }.to_string()),
-            Some(Btn::Output) => Some(OUTPUT_NAME.with_borrow(|n| if n.is_empty() { t!("Устройство звука", "Sound output", tw: "音效輸出", zh: "声音输出", uk: "Пристрій виведення звуку").to_string() } else { n.clone() })),
-            Some(Btn::Shot) => Some(t!("Снимок экрана", "Screenshot", tw: "截圖", zh: "截图", uk: "Знімок екрана").to_string()),
-            Some(Btn::Timer) if timer => Some(t!("+5 мин, правый клик — стоп", "+5 min, right click stops", tw: "+5 分鐘，按右鍵停止", zh: "增加 5 分钟，右键停止", uk: "+5 хв, права кнопка — стоп").to_string()),
-            Some(Btn::Timer) => Some(t!("Таймер: 5 мин", "Timer: 5 min", tw: "計時器：5 分鐘", zh: "计时 5 分钟", uk: "Таймер: 5 хв").to_string()),
+            Some(Btn::Mute) => Some(if muted { t!("Включить звук", "Unmute", tw: "取消靜音", zh: "取消静音", es: "Activar sonido", uk: "Увімкнути звук") } else { t!("Выключить звук", "Mute", tw: "靜音", zh: "静音", es: "Silenciar", uk: "Вимкнути звук") }.to_string()),
+            Some(Btn::Output) => Some(OUTPUT_NAME.with_borrow(|n| if n.is_empty() { t!("Устройство звука", "Sound output", tw: "音效輸出", zh: "声音输出", es: "Salida de sonido", uk: "Пристрій виведення звуку").to_string() } else { n.clone() })),
+            Some(Btn::Shot) => Some(t!("Снимок экрана", "Screenshot", tw: "截圖", zh: "截图", es: "Captura de pantalla", uk: "Знімок екрана").to_string()),
+            Some(Btn::Timer) if timer => Some(t!("+5 мин, правый клик — стоп", "+5 min, right click stops", tw: "+5 分鐘，按右鍵停止", zh: "增加 5 分钟，右键停止", es: "+5 min, clic derecho detiene", uk: "+5 хв, права кнопка — стоп").to_string()),
+            Some(Btn::Timer) => Some(t!("Таймер: 5 мин", "Timer: 5 min", tw: "計時器：5 分鐘", zh: "计时 5 分钟", es: "Temporizador: 5 min", uk: "Таймер: 5 хв").to_string()),
             _ => None,
         };
         match m {
@@ -199,6 +200,8 @@ pub(super) unsafe fn render(hwnd: HWND, m: Option<&crate::quick::Media>, alert: 
             text(dc, &time, RECT { left: 0, top: top_pad, right: w, bottom: h }, white, DT_CENTER);
         }
     }
+
+    winrust_common::dwrite::finish_text_frame();
 
     // 3. coverage -> premultiplied alpha; GDI left alpha 0 everywhere, so it is set from the mask alone
     // the bar's transparency too; not in the macOS style, whose island is solid whatever the dock is made of

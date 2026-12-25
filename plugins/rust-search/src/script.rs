@@ -33,6 +33,8 @@ type Res<T> = Result<T, Box<EvalAltResult>>;
 mod engine;
 #[path = "script/host.rs"]
 mod host;
+#[path = "script/store.rs"]
+mod store;
 #[path = "script/syntax.rs"]
 mod syntax;
 pub use engine::friendly;
@@ -40,6 +42,7 @@ pub use host::{Host, NullHost, Perms, Win, may_open, perms_of};
 pub use syntax::pre;
 use engine::engine;
 use host::{need, url_host};
+use store::{kv_read, kv_write, text_of, value_of};
 
 // ---------------------------------------------------------------- the registry a script fills when it loads
 
@@ -55,8 +58,8 @@ struct Reg {
     expand: Vec<(String, FnPtr)>,
 }
 
-/// The events `on` knows, with the permission each needs.
-pub const EVENTS: &[(&str, &str)] = &[("window_opened", "windows"), ("window_focused", "windows"), ("battery", "system"), ("clipboard", "clipboard")];
+/// The events `on` knows, with the permission each needs (empty: none).
+pub const EVENTS: &[(&str, &str)] = &[("window_opened", "windows"), ("window_focused", "windows"), ("battery", "system"), ("clipboard", "clipboard"), ("search_opened", ""), ("search_closed", "")];
 
 pub struct Script {
     engine: Engine,
@@ -111,20 +114,13 @@ impl Ctx {
     }
 }
 
-/// `key = value` lines, values as written: the settings file is the user's, so C:\new or \\server stay what they are.
-fn kv_read(f: &std::path::Path) -> Vec<(String, String)> {
-    std::fs::read_to_string(f).unwrap_or_default().lines().filter(|l| !l.trim_start().starts_with(['#', ';'])).filter_map(|l| l.split_once('=').map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))).collect()
-}
-
-fn kv_write(f: &std::path::Path, kv: &[(String, String)], head: &str) {
-    let _ = std::fs::create_dir_all(f.parent().unwrap());
-    let body: String = kv.iter().map(|(k, v)| format!("{k} = {}\n", v.replace(['\r', '\n'], " "))).collect();
-    let _ = std::fs::write(f, format!("{head}{body}"));
-}
-
-/// The mod's own memory (`save` / `load`) holds any text on one line: \ and newlines escaped.
+/// The mod's own memory (`save` / `load`) holds any text on one line: \ and newlines escaped, and `\|` (nothing) at an end
+/// that is blank, because reading the file trims the value. A carriage return is `\|r`: files from before \ was escaped may
+/// hold C:\repos as it is.
 fn escape(v: &str) -> String {
-    v.replace('\\', "\\\\").replace('\n', "\\n")
+    let mark = |trimmed: &str| if trimmed.len() < v.len() { "\\|" } else { "" };
+    let text = v.replace('\\', "\\\\").replace('\n', "\\n").replace('\r', "\\|r");
+    format!("{}{text}{}", mark(v.trim_start()), mark(v.trim_end()))
 }
 
 fn unescape(v: &str) -> String {
@@ -132,6 +128,13 @@ fn unescape(v: &str) -> String {
     while let Some(c) = it.next() {
         match (c, it.peek()) {
             ('\\', Some('n')) => out.push('\n'),
+            ('\\', Some('|')) => {
+                it.next();
+                if it.next_if_eq(&'r').is_some() {
+                    out.push('\r');
+                }
+                continue;
+            }
             ('\\', Some('\\')) => out.push('\\'),
             _ => {
                 out.push(c);
@@ -324,9 +327,13 @@ mod tests {
         }
     }
 
-    fn dir() -> PathBuf {
-        std::env::temp_dir().join(format!("winrust-script-test-{}", std::process::id()))
+    thread_local! { static DIR: Dir = Dir(std::env::temp_dir().join(format!("winrust-script-test-{}-{:?}", std::process::id(), std::thread::current().id()))); }
+    struct Dir(PathBuf);
+    impl Drop for Dir {
+        fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
     }
+    /// A folder of the running test, gone with its thread.
+    pub(super) fn dir() -> PathBuf { DIR.with(|d| d.0.clone()) }
     fn run(src: &str) -> (Result<Script, String>, Arc<Rec>) {
         let h = Arc::new(Rec::default());
         let ctx = Ctx { name: format!("t{}", src.len()), dir: dir() };
@@ -351,6 +358,50 @@ mod tests {
     }
 
     #[test]
+    fn a_line_may_end_in_a_comment() {
+        for (src, want) in [
+            ("let a = 1 // one\nsay(a)\n", "let a = 1; // one\nsay(a)\n"),
+            ("let a = 1 /* one */\nsay(a)\n", "let a = 1; /* one */\nsay(a)\n"),
+            ("let a = 1\n\n// two\nsay(a)\n", "let a = 1;\n\n// two\nsay(a)\n"),
+            ("let b = a // the text\n  .len() // its length\n", "let b = a // the text\n  .len() // its length\n"),
+        ] {
+            assert_eq!(pre(src), want);
+        }
+        check("let a = 1 // one\nlet b = \"x\" /* two */\nsay(`${a} ${b}`)\n").unwrap();
+    }
+
+    #[test]
+    fn closures_in_parentheses_get_their_semicolons() {
+        let src = "let big = [1, 2, 3].filter(|x| {\n  let y = x * 2\n  y > 2\n})\nlet sum = max(\n  1,\n  2\n)\nsay(`${big.len()} ${sum}`)\n";
+        assert_eq!(pre(src), "let big = [1, 2, 3].filter(|x| {\n  let y = x * 2;\n  y > 2\n});\nlet sum = max(\n  1,\n  2\n);\nsay(`${big.len()} ${sum}`)\n");
+        check(src).unwrap();
+        check("hotkey(\"Win+Shift+D\", || {\n  say(\"a\")\n  say(\"b\")\n})\n").unwrap();
+    }
+
+    #[test]
+    fn a_statement_may_go_on_in_the_next_line() {
+        let failed: Vec<_> = ["!= 2", "in [2]", "in[2]", "!in [2]", "^ 2", "== 2", "&& true"]
+            .iter()
+            .flat_map(|op| [format!("let a = 1\nlet b = a\n  {op}\nsay(`${{b}}`)\n"), format!("let a = 1\nlet b = a // c\n  {op}\nsay(`${{b}}`)\n"), format!("let l = [1, 2].filter(|x| {{\n  x\n  {op}\n}})\nsay(`${{l.len()}}`)\n")])
+            .filter_map(|src| check(&src).err().map(|e| (src, e)))
+            .collect();
+        assert!(failed.is_empty(), "{failed:#?}");
+        for src in ["if false {} else // c\n  if true {}\n", "[1].map(|x| {\n  if x == 2 { 1 } else\n  if x == 1 { 2 }\n})\n", "[1].map(|x| {\n  for y in\n    [x] {}\n  let\n    z = x\n  z\n})\n"] {
+            check(src).map_err(|e| format!("{src}{e}")).unwrap();
+        }
+        assert_eq!(pre("let a = 1\ninside(a)\n!a\n"), "let a = 1;\ninside(a);\n!a\n", "these start a statement");
+    }
+
+    #[test]
+    fn a_timer_longer_than_the_clock_does_not_panic() {
+        let (s, _) = run("every 1e300 { }\nwidget(\"w\", 1e300, || \"\");");
+        let s = s.unwrap();
+        for secs in [s.every[0].0, s.widgets[0].1] {
+            let _ = std::time::Instant::now() + std::time::Duration::from_secs_f64(secs);
+        }
+    }
+
+    #[test]
     fn registers_every_kind_and_calls() {
         let (s, h) = run("// permissions: clipboard, windows, system, keyboard\nlet x = 2;\nhotkey \"Win+Shift+D\" { copy(now()) }\ncommand \"Say\" { say(`hi ${x} ${paste()}`) }\nevery 2.min { 1 }\nat \"09:30\" { 1 }\non window_opened(w) { w.snap(\"left\") }\nwidget \"CPU\" 2.sec { `${cpu()}%` }\nsearch q { if q == \"a\" { [\"one\", #{title: \"two\", open: \"https://x.org\"}] } }\nexpand \";d\" { today() }");
         let s = s.unwrap();
@@ -371,6 +422,17 @@ mod tests {
     }
 
     #[test]
+    fn search_card_events_need_no_permission_and_get_nothing() {
+        let (s, h) = run("on search_opened { say(\"open\") }\non search_closed() { say(\"closed\") }");
+        let s = s.unwrap();
+        assert_eq!(s.on.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), ["search_opened", "search_closed"]);
+        for (_, f) in &s.on {
+            let _ = s.call(f, ()).unwrap();
+        }
+        assert_eq!(h.log(), ["say WinRust: open", "say WinRust: closed"]);
+    }
+
+    #[test]
     fn permissions_are_enforced() {
         let (s, h) = run("command \"x\" { copy(\"a\") }");
         let s = s.unwrap();
@@ -378,6 +440,7 @@ mod tests {
         assert!(e.contains("clipboard"), "{e}");
         assert!(h.log().is_empty());
         assert!(run("on window_opened(w) { }").0.err().unwrap().contains("windows"));
+        assert!(run("on clipboard(text) { }").0.err().unwrap().contains("clipboard"));
         assert!(run("expand \";x\" { \"y\" }").0.err().unwrap().contains("keyboard"));
         let (s, _) = run("// permissions: net:api.example.com\ncommand \"a\" { fetch(\"https://api.example.com/v1\") }\ncommand \"b\" { fetch(\"https://evil.org/\") }\ncommand \"c\" { fetch(\"http://api.example.com/\") }");
         let s = s.unwrap();
@@ -434,6 +497,26 @@ mod tests {
     fn memory_keeps_backslashes() {
         for v in ["C:\\new", "a\nb", "\\\\server\\n"] {
             assert_eq!(unescape(&escape(v)), v);
+        }
+    }
+
+    /// `save`, the file and `load` together.
+    #[test]
+    fn memory_keeps_text_exactly() {
+        let (s, _) = run("search q { save(\"x\", q); save(\"y\", 1); load(\"x\", \"none\") }\ncommand \"old\" { load(\"x\", \"none\") }");
+        let s = s.unwrap();
+        let back = |v: &str| s.call(&s.search[0], (v.to_string(),)).unwrap().to_string();
+        let texts = ["a\r\nb\r\n", "a\rb", "  a ", "\tx\t", " ", "\n", "", "\u{A0}a\u{3000}", "C:\\new", "C:\\run\\", "\\| a", "\r", "\rr ", " r", "\\|r"];
+        let changed: Vec<_> = texts.iter().map(|&v| (v, back(v))).filter(|(v, b)| v != b).collect();
+        assert!(changed.is_empty(), "(saved, loaded): {changed:?}");
+        // files from before: only \ and line feeds were escaped, and before that nothing was
+        let old = |line: &str| {
+            std::fs::write(s.ctx.file("data", "txt"), format!("x = {line}\n")).unwrap();
+            s.call(&s.commands[0].1, ()).unwrap().to_string()
+        };
+        assert_eq!(old("C:\\\\new\\\\run\\nb"), "C:\\new\\run\nb");
+        for path in ["C:\\repos\\run", "C:\\Users\\roman"] {
+            assert_eq!(old(path), path);
         }
     }
 

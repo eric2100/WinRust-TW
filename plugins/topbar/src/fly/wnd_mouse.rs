@@ -46,8 +46,9 @@ pub(super) unsafe fn on_mouse(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM, k: Kin
                     TrackMouseEvent(&mut track);
                 }
                 let o = act_at(k, x, y).map(|a| a.1);
-                if OVER.replace(o) != o {
-                    InvalidateRect(hw, null(), 0);
+                let old = OVER.replace(o);
+                if old != o {
+                    hover_changed(hw, k, old, o);
                 }
             }
         }
@@ -56,6 +57,10 @@ pub(super) unsafe fn on_mouse(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM, k: Kin
         }
         WM_LBUTTONDOWN => {
             let hit = act_at(k, x, y);
+            if k == Kind::Cal && hit.is_none() && quick_time::dismiss() {
+                InvalidateRect(hw, null(), 0);
+                return 0;
+            }
             if CTX.with_borrow(|c| c.is_some()) && !matches!(hit, Some((_, Act::Ctx(_)))) {
                 CTX.set(None); // a click beside the open menu only closes it
             } else if let Some((rc, a)) = hit {
@@ -125,12 +130,7 @@ pub(super) unsafe fn on_mouse(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM, k: Kin
                 }
                 (Kind::Wifi, Some((_, Act::Net(_) | Act::NetOff(_)))) if PASS.with_borrow(|p| p.is_none()) => {
                     let i = if let Some((_, Act::Net(i) | Act::NetOff(i))) = act_at(k, x, y) { i } else { NETS.with_borrow(|n| n.iter().position(|n| n.connected)).unwrap_or(0) };
-                    if let Some(ssid) = NETS.with_borrow(|n| n.get(i).map(|n| n.ssid.clone())) {
-                        // keep the menu inside the panel
-                        let (pw, ph) = (sc(size(k).0), sc(size(k).1));
-                        let mh = sc(12 + CTX_ROW * ctx_items(&ssid).len() as i32);
-                        CTX.set(Some((ssid, x.min(pw - sc(CTX_W) - sc(8)).max(sc(8)), y.min(ph - mh - sc(8)).max(sc(8)), now_ms())));
-                    }
+                    open_ctx(i, x, y);
                 }
                 _ => {}
             }
@@ -183,10 +183,8 @@ pub(super) unsafe fn on_mouse(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM, k: Kin
             }
         }
         WM_MOUSEWHEEL => {
-            if k == Kind::Cal && READING.get().is_some() {
-                let delta = (wp >> 16) as i16 as i32;
-                NOTE_SCROLL.set((NOTE_SCROLL.get() - sc(36) * delta / 120).max(0));
-                InvalidateRect(hw, null(), 0);
+            if k == Kind::Cal {
+                wheel_notes(hw, POINT { x, y }, (wp >> 16) as i16 as i32);
             } else if k == Kind::Start {
                 let up = (wp >> 16) as i16 > 0;
                 if crate::mac() {

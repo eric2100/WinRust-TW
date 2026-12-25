@@ -2,14 +2,18 @@
 mod actions;
 mod codec;
 mod conflict;
+mod print;
+mod session;
+mod session_store;
 mod state;
 mod tabs;
 
 pub use codec::{decode, write_atomic};
 
 use actions::proc;
-use state::{DOCS, titles};
-use tabs::{hand_over, new_tab, open};
+use session::{enabled as session_enabled, restore_session};
+use state::{DOCS, OWNS_SESSION, RESTORING, titles};
+use tabs::{hand_over, new_tab, open, switch, tab_of};
 use crate::gui::*;
 use windows_sys::Win32::System::LibraryLoader::LoadLibraryW;
 use std::path::PathBuf;
@@ -20,14 +24,31 @@ pub fn run(path: Option<PathBuf>) {
         return;
     }
     unsafe { LoadLibraryW(w("Msftedit.dll").as_ptr()) };
+    let _session_lock = session::claim_session_owner();
+    let owns = _session_lock.is_some();
+    OWNS_SESSION.set(owns);
     let h = window("wintools-notepad", "", 860, 600, proc, MAIN, 0);
-    new_tab();
+    let restored = owns && session_enabled() && restore_session();
+    if !restored {
+        // Keep a failed restore's session.tsv untouched until the user edits, opens or saves.
+        RESTORING.set(true);
+        new_tab();
+        RESTORING.set(false);
+    }
     if let Some(p) = path {
         // a new file named on the command line is created on first save
         if p.exists() {
             open(p);
+        } else if let Some(i) = restored.then(|| tab_of(&p)).flatten() {
+            switch(i);
         } else {
-            DOCS.with_borrow_mut(|d| d[0].path = Some(p));
+            if restored {
+                new_tab();
+            }
+            DOCS.with_borrow_mut(|d| {
+                let i = state::CUR.get();
+                d[i].path = Some(p);
+            });
             titles();
         }
     }
@@ -41,7 +62,7 @@ pub fn run(path: Option<PathBuf>) {
 
 #[cfg(test)]
 mod tests {
-    use super::codec::{Enc, decode, encode, nul_preview, replace_all};
+    use super::codec::{Enc, decode, encode, mostly_lf, nul_preview, replace_all};
     use super::conflict::{Change, diff};
     use super::state::Doc;
     use std::path::PathBuf;
@@ -54,6 +75,13 @@ mod tests {
             assert_eq!(decode(&b), Some(("a\r\nб".to_string(), e)));
         }
         assert_eq!(decode(&[0x4d, 0x5a, 0, 0]), None);
+    }
+
+    #[test]
+    fn a_file_keeps_the_line_end_most_of_its_lines_have() {
+        for (s, lf) in [("a\nb\r\nc\nd\n", true), ("a\r\nb\nc\r\n", false), ("a\nb", true), ("a\r\nb", false), ("a\nb\r\n", false), ("a", false)] {
+            assert_eq!(mostly_lf(s), lf, "{s:?}");
+        }
     }
 
     #[test]
@@ -88,7 +116,7 @@ mod tests {
     #[test]
     fn cloning_a_tab_shares_its_disk_bytes_instead_of_copying_them() {
         let bytes = vec![b'x'; 1 << 20];
-        let d = Doc { edit: 0, tab: 0, path: None, enc: Enc::Utf8, lf: false, disk: Some(bytes.clone().into()) };
+        let d = Doc { edit: 0, tab: 0, path: None, enc: Enc::Utf8, lf: false, disk: Some(bytes.clone().into()), text_id: 0, base_id: 0 };
         let copy = d.clone();
         assert!(std::rc::Rc::ptr_eq(d.disk.as_ref().unwrap(), copy.disk.as_ref().unwrap()));
         assert_eq!(copy.disk.as_deref(), Some(bytes.as_slice()));

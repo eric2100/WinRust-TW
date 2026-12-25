@@ -2,7 +2,7 @@
 
 use super::*;
 use super::desktops::lock_pressed;
-use super::hook_match::touchpad_search_tap;
+use super::hook_match::{held_after, touchpad_search_tap};
 use super::hook_shortcuts::handle_shortcuts;
 use super::synth::{note_suppress, queue_mask, queue_release, remote_win, should_probe_win, stuck_win, win_down_after};
 
@@ -16,11 +16,12 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
             WIN_ALONE.store(false, Relaxed); // Win+something: letting Win go must not open Start
             return 1;
         }
-        // Auto-repeat must not flash a second state. The two locks are independent.
-        if matches!(k.vkCode as u16, VK_CAPITAL | VK_NUMLOCK) {
+        // Auto-repeat must not flash a second state. Each lock is independent.
+        if matches!(k.vkCode as u16, VK_CAPITAL | VK_NUMLOCK | VK_SCROLL) {
             static CAPS: AtomicBool = AtomicBool::new(false);
             static NUM: AtomicBool = AtomicBool::new(false);
-            let held = if k.vkCode == VK_NUMLOCK as u32 { &NUM } else { &CAPS };
+            static SCROLL: AtomicBool = AtomicBool::new(false);
+            let held = match k.vkCode as u16 { VK_NUMLOCK => &NUM, VK_SCROLL => &SCROLL, _ => &CAPS };
             if lock_pressed(held, down0) { island::keys(k.vkCode as usize); }
         } else if down0 && [VK_VOLUME_UP, VK_VOLUME_DOWN, VK_VOLUME_MUTE].iter().any(|&vk| k.vkCode == vk as u32) {
             island::keys(0);
@@ -37,9 +38,10 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
                 return 1;
             }
             if k.vkCode == VK_SNAPSHOT as u32 && k.flags & LLKHF_INJECTED != 0 && !crate::snip::external_capture_running() {
-                if down0 {
+                static PRINT: AtomicBool = AtomicBool::new(false);
+                if lock_pressed(&PRINT, down0) {
                     let alt = GetAsyncKeyState(VK_MENU as i32) < 0;
-                    PostMessageW(BAR.load(Relaxed) as HWND, SNIP, if alt { 3 } else { 1 }, 0);
+                    PostMessageW(BAR.load(Relaxed) as HWND, SNIP, if alt { 3 } else { 1 }, k.vkCode as LPARAM);
                 }
                 return 1;
             }
@@ -94,9 +96,7 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
             }
         }
         if k.flags & LLKHF_INJECTED == 0 {
-            if !down0 && WIN_HELD.load(Relaxed) == k.vkCode {
-                WIN_HELD.store(0, Relaxed); // also when Win was let go first
-            }
+            WIN_HELD.store(held_after(WIN_HELD.load(Relaxed), k.vkCode, down0), Relaxed); // also when Win was let go first
             // the release of a key swallowed at key-down (SendInput blocked) is swallowed too
             if !down0 {
                 if k.vkCode == b'L' as u32 && SWALLOWED_L.swap(false, Relaxed) {

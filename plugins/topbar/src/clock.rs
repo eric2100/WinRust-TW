@@ -64,6 +64,11 @@ fn lunar_lines(t:&SYSTEMTIME,cfg:&str,secs:bool,h24:bool)->Option<(String,String
     Some((first,second))
 }
 pub(super) unsafe fn clock_texts() -> (String, String) {
+    clock_texts_on(false)
+}
+
+/// `side`: without the week number, which the side bar shows on a line of its own.
+pub(super) unsafe fn clock_texts_on(side: bool) -> (String, String) {
     let (_, h24)=clock_prefs();
     let t=display_now();
     ALMANAC.with_borrow_mut(|(at,cfg)|{
@@ -79,10 +84,23 @@ pub(super) unsafe fn clock_texts() -> (String, String) {
         }
         let secs=SHOW_SECONDS.get();
         let h24=cfg.lines().next().map_or(h24.unwrap_or(true),|s|!s.contains('H'));
-        lunar_lines(&t,cfg,secs,h24).unwrap_or_else(||clock_texts_for(&t,0x0400,h24,secs))
+        lunar_lines(&t,cfg,secs,h24).unwrap_or_else(||settings::clock_format::render(&t,clock_texts_for(&t,0x0400,h24,secs),side))
     })
 }
+/// How the user's region counts weeks (Windows' regional format). Monday and four days, as in ISO 8601, when Windows does not say.
+pub(super) fn week_rule() -> week::Rule {
+    let read = |what: u32, max: i32| {
+        let mut b = [0u16; 4];
+        let n = unsafe { GetLocaleInfoW(0x0400, what, b.as_mut_ptr(), 4) };
+        (n > 0).then(|| b[0] as i32 - '0' as i32).filter(|v| (0..=max).contains(v))
+    };
+    week::Rule { first_day: read(0x100C, 6).unwrap_or(0), first_week: read(0x100D, 2).unwrap_or(2) } // LOCALE_IFIRSTDAYOFWEEK, LOCALE_IFIRSTWEEKOFYEAR
+}
+
 pub(super) fn toggle_seconds(){
+    if settings::clock_format::custom_time() && !pref("almanac.txt").is_some_and(|p|p.exists()) && !pref("r5-day.txt").is_some_and(|p|p.exists()) {
+        return settings::clock_format::toggle_seconds();
+    }
     if let Some(p)=pref("hide-seconds"){
         if SHOW_SECONDS.get(){
             if let Some(dir)=p.parent(){let _=std::fs::create_dir_all(dir);}

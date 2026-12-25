@@ -55,7 +55,7 @@ pub(crate) struct MenuSt {
 /// Modal box over the card; `busy` keeps the card from closing when it loses focus to the box.
 pub(crate) unsafe fn ask_box(h: HWND, text: &str, flags: u32) -> i32 {
     st(|s| s.busy = true);
-    let r = MessageBoxW(h, wide(text).as_ptr(), wide("rs launcher").as_ptr(), flags | MB_TOPMOST | MB_SETFOREGROUND);
+    let r = MessageBoxW(h, wide(text).as_ptr(), wide(launcher_title()).as_ptr(), flags | MB_TOPMOST | MB_SETFOREGROUND);
     st(|s| s.busy = false);
     r
 }
@@ -113,6 +113,7 @@ pub(crate) unsafe fn open_menu(h: HWND, row: usize, x: i32, y: i32) {
     st(|s| {
         if let Some(path) = s.results.get(row).cloned() {
             s.sel = row;
+            s.enter = None; // the user went on with the mouse
             let items: Vec<usize> = if s.run {
                 (0..run::menu_len(&path)).collect()
             } else if winrust_common::apps::id_of(&path).is_some() {
@@ -170,6 +171,28 @@ pub(crate) unsafe fn run_menu(h: HWND, i: usize) {
     }
 }
 
+/// What "Copy as path" gives for a result: quoted, as Explorer writes it (#847). An app found by name gives its program;
+/// a Store app and an instant row (calculator, mods) have no path.
+pub(crate) fn path_text(row: &str) -> Option<String> {
+    if quick::split(row).is_some() { return None; }
+    let path = match winrust_common::apps::id_of(row) {
+        Some(id) => winrust_common::apps::program_path(id)?,
+        None => row.to_string(),
+    };
+    Some(format!("\"{path}\""))
+}
+
+/// Ctrl+Shift+C (configurable): copies the path of the selected result (#1775); the card stays open.
+/// False when the key is another one or the card shows no results to copy from: the key keeps its usual meaning.
+pub(crate) unsafe fn copy_path_key(vk: u32) -> bool {
+    use winrust_common::shortcuts::{Action, current_mods, get};
+    if !get(Action::SearchCopyPath).matches(current_mods(), vk) || st(|s| s.run || s.rename.is_some() || s.menu.is_some() || s.purge.is_some()) {
+        return false;
+    }
+    if let Some(text) = st(|s| s.results.get(s.sel).cloned()).and_then(|r| path_text(&r)) { set_clip(&text); }
+    true
+}
+
 /// Rename happens in the input box itself: it shows the current name, Enter applies, Esc cancels.
 pub(crate) unsafe fn begin_rename(h: HWND, p: &str) {
     if protected(p) {
@@ -199,6 +222,9 @@ pub(crate) unsafe fn end_rename(h: HWND, renamed_to: Option<String>) {
         s.pending_input = None;
         s.reset_edit(false);
     });
+    if st(|s| s.stale) {
+        refresh(h); // the rename stopped the query of the typed text
+    }
     InvalidateRect(h, null(), 0);
 }
 
@@ -220,6 +246,12 @@ pub(crate) unsafe fn finish_rename(h: HWND) {
             return;
         }
         recent::rename(&old, &dst);
+        let pins = winrust_common::search::pins();
+        if winrust_common::search::is_pinned(&pins, &old) { // the pin follows the file
+            let _ = winrust_common::search::toggle_pin(&old);
+            if !winrust_common::search::is_pinned(&pins, &dst) { let _ = winrust_common::search::toggle_pin(&dst); }
+            st(|s| s.pins = winrust_common::search::pins());
+        }
     }
     end_rename(h, Some(dst));
 }
@@ -237,7 +269,7 @@ pub(crate) fn recycle(p: &str) -> Result<(), String> {
 }
 
 pub(crate) fn note(text: &str, flags: u32) {
-    unsafe { MessageBoxW(null_mut(), wide(text).as_ptr(), wide("rs launcher").as_ptr(), flags | MB_TOPMOST | MB_SETFOREGROUND) };
+    unsafe { MessageBoxW(null_mut(), wide(text).as_ptr(), wide(launcher_title()).as_ptr(), flags | MB_TOPMOST | MB_SETFOREGROUND) };
 }
 
 /// Recycle Bin: reversible, no question asked. "Delete forever" opens the purge panel instead.

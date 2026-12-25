@@ -46,7 +46,7 @@ pub use tips::{dismiss_tip};
 pub(crate) use tips::*;
 pub use nav_pins::{HOME_ROW, nav_at, nav_hot, nav_pin_hot, nav_pin_zone, nav_refresh, nav_refresh_pins, nav_window, onedrive, onedrive_hidden, pin_action, save_pin, save_pin_place, set_onedrive_hidden};
 pub(crate) use nav_pins::*;
-pub use drives::{MAPDRIVE, drive_rows, drive_text, nav_dirty, nav_init, nav_path};
+pub use drives::{command_row, MAPDRIVE, drive_rows, drive_text, nav_dirty, nav_init, nav_path};
 pub(crate) use drives::*;
 pub use nav_layout::{layout_children};
 pub(crate) use nav_layout::*;
@@ -96,6 +96,9 @@ thread_local! {
 /// The list shows search hits for `q` (None: a folder again); the pill says so instead of showing the path.
 pub fn set_search(q: Option<String>) { SEARCHING.set(q); }
 pub fn searching() -> bool { SEARCHING.with_borrow(|query| query.is_some()) }
+/// The left pane's "Recent files" row, no folder either; as a query (no file name has a colon): the list shows those files.
+pub const RECENT: &str = "::recent";
+pub fn recent() -> bool { SEARCHING.with_borrow(|q| q.as_deref() == Some(RECENT)) }
 
 thread_local! {
     pub(crate) static ASKING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -110,7 +113,7 @@ pub(crate) fn search_scope() -> crate::finding::SearchScope { SEARCH_SCOPE.get()
 pub(crate) fn set_search_scope(s: crate::finding::SearchScope) { SEARCH_SCOPE.set(s); }
 
 pub(crate) unsafe fn scope_chip_metrics(chrome: HWND, dir: &Path) -> Option<(String, i32)> {
-    if !(asking() || searching()) { return None; }
+    if !(asking() || searching() && !recent()) { return None; }
     let label = crate::finding::scope_chip_label(search_scope(), dir);
     let dc = GetDC(chrome);
     if dc.is_null() { return None; }
@@ -226,7 +229,7 @@ pub(crate) fn press_t(key: i32) -> f32 {
 /// Starts a paint pass of another child window that shares the hover / press easing (details pane).
 pub(crate) fn frame_begin() { BUSY.set(false); }
 /// Ends such a pass: another frame while something still eases.
-pub(crate) fn frame_end(h: HWND) { unsafe { if BUSY.get() { SetTimer(h, 4, 16, None); } else { KillTimer(h, 4); } } }
+pub(crate) fn frame_end(h: HWND) { unsafe { if BUSY.get() { winrust_common::frames::next(h, 4); } else { KillTimer(h, 4); } } }
 /// Flashes `key` like a toolbar button click (the press easing).
 pub(crate) fn press(key: i32) { PRESS.set((key, now())); }
 /// Eased hover (0..1) of an element of another child window sharing this easing.
@@ -234,6 +237,17 @@ pub(crate) fn hover_amt(key: i32, on: bool) -> f32 { hv(key, on) }
 /// Press flash (1..0) of such an element.
 pub(crate) fn press_amt(key: i32) -> f32 { press_t(key) }
 
+/// `font`, kept for good: for a paint that runs on every frame. Never `DeleteObject` it.
+pub(crate) fn kept_font(px: i32, weight: i32, face: &'static str) -> isize {
+    thread_local!(static KEPT: RefCell<HashMap<(i32, i32, &'static str), isize>> = RefCell::new(HashMap::new()));
+    let height = sc(px); // the few sizes of the look, once per scale the window has been at
+    KEPT.with_borrow_mut(|k| *k.entry((height, weight, face)).or_insert_with(|| font_px(height, weight, face)))
+}
+
 pub fn font(px: i32, weight: i32, face: &str) -> isize {
-    unsafe { CreateFontW(-sc(px), 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 5, 0, w(face).as_ptr()) as isize }
+    font_px(sc(px), weight, face)
+}
+
+pub(super) fn font_px(height: i32, weight: i32, face: &str) -> isize {
+    unsafe { CreateFontW(-height, 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 5, 0, w(face).as_ptr()) as isize }
 }

@@ -5,7 +5,10 @@ pub(crate) fn move_sel(delta: isize) {
         if s.results.is_empty() || s.rename.is_some() {
             return;
         }
-        s.sel = (s.sel as isize + delta).clamp(0, s.results.len() as isize - 1) as usize;
+        let sel = (s.sel as isize + delta).clamp(0, s.results.len() as isize - 1) as usize;
+        if std::mem::replace(&mut s.sel, sel) != sel {
+            s.set_stale(false); // picked among the rows on screen: Enter opens that one
+        }
         if s.sel >= s.top + MAX_ROWS {
             s.top = s.sel + 1 - MAX_ROWS;
         }
@@ -24,6 +27,14 @@ pub(crate) fn row_at(y: i32) -> Option<usize> {
 }
 
 /// Win32 delivers a supplementary character as two WM_CHAR UTF-16 units. Insert both or neither.
+const MAX_UNITS: usize = 200;
+
+pub(crate) fn completion(q: &str) -> usize {
+    quick::expression(q).map_or(0, |(_, count)| {
+        if count > 0 && q.encode_utf16().count() + count <= MAX_UNITS && quick::calc(q).is_some() { count } else { 0 }
+    })
+}
+
 pub(crate) fn append_input(s: &mut St, c: u16) -> bool {
     if (0xd800..0xdc00).contains(&c) {
         s.pending_input = Some(c);
@@ -53,14 +64,16 @@ pub(crate) unsafe fn text_changed(h: HWND) {
     if st(|s| s.rename.is_some()) {
         // editing a file name: the results must stay put
     } else if st(|s| s.run) {
-        // Run mode: history and folder entries are local and quick, no service to ask
-        let (res, src): (Vec<_>, Vec<_>) = st(|s| run::suggest(&String::from_utf16_lossy(&s.text), &run::history(), &s.programs)).into_iter().unzip();
+        // Run mode: the history is local and quick; the entries of a typed folder come later (WM_FOLDER)
+        read_typed_folder(h);
+        let (res, src): (Vec<_>, Vec<_>) = st(|s| run::suggest(&String::from_utf16_lossy(&s.text), &run::history(), &s.programs, Some(&s.folder))).into_iter().unzip();
         apply_results(h, res);
         st(|s| s.run_src = src);
     } else if st(|s| s.text.is_empty()) {
         KillTimer(h, T_DEBOUNCE);
         apply_recent(h);
     } else {
+        st(|s| s.set_stale(true));
         SetTimer(h, T_DEBOUNCE, 70, None); // wait for a pause in typing before asking
     }
     ime_follow(h); // the caret moved with the text: keep the candidate list under it

@@ -5,6 +5,11 @@ use super::*;
 /// Fills `r` (right / bottom exclusive) in colour `c`; `rad` > 0 rounds the corners (rad = corner diameter), anti-aliased
 /// through GDI+. Plain GDI for square boxes and when GDI+ is not available.
 pub(crate) unsafe fn fill(dc: HDC, r: RECT, c: u32, rad: i32) {
+    fill_flat(dc, r, c, rad);
+    winrust_common::style::finish(dc, r, c, rad);
+}
+
+unsafe fn fill_flat(dc: HDC, r: RECT, c: u32, rad: i32) {
     let rad = if style().square() { 0 } else { rad };
     let (w, h) = ((r.right - r.left) as f32, (r.bottom - r.top) as f32);
     if w <= 0.0 || h <= 0.0 {
@@ -52,7 +57,7 @@ fn charge_bars(ms: u64) -> i32 {
 }
 
 /// The inside of the battery outlined by `b`: the level; while charging bars that fill up one by one, as on an old Nokia;
-/// plugged in but not charging (full, or held by a charge limit), the level with a bolt.
+/// plugged in but not charging (full, or held by a charge limit), or with the animation off, the level with a bolt.
 pub(crate) static CHARGING: AtomicBool = AtomicBool::new(false); // BatteryFlag 8; plugged in alone is not charging
 /// On while Windows' battery saver (or the "best power efficiency" power mode) is in force; read once a second with the
 /// rest of the battery state (quick::energy_saver).
@@ -64,9 +69,17 @@ pub(crate) fn battery_color(pct: i32, ac: bool, saver: bool, normal: u32) -> u32
     if ac { GOOD } else if pct <= 15 { BAD } else if saver { WARN } else { normal }
 }
 
+/// Whether the battery's bars move now: only while it charges, and unless the animation is off (NoChargeAnim).
+pub(super) fn battery_moves(pct: i32, ac: bool) -> bool {
+    charge_moves(pct, ac, CHARGING.load(Relaxed), opt(Opt::NoChargeAnim) != 0)
+}
+pub(super) fn charge_moves(pct: i32, ac: bool, charging: bool, still: bool) -> bool {
+    ac && charging && !still && (0..100).contains(&pct)
+}
+
 pub(super) unsafe fn battery_level(dc: HDC, b: RECT, pct: i32, ac: bool, col: u32) {
     let (left, top, bottom, w) = (b.left + sc(2), b.top + sc(2), b.bottom - sc(2), b.right - b.left - sc(4));
-    if ac && pct < 100 && CHARGING.load(Relaxed) {
+    if battery_moves(pct, ac) {
         let gap = sc(1).max(1);
         for k in 0..charge_bars(now_ms()) {
             let (l, r) = (left + (w + gap) * k / CHARGE_BARS, left + (w + gap) * (k + 1) / CHARGE_BARS - gap);

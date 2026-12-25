@@ -17,10 +17,15 @@ pub(crate) const THUMB_SIZES: [i32; 9] = [viewmode::SMALL, 48, 64, 80, 96, 128, 
 pub(crate) fn thumb_size_file() -> PathBuf { icons_marker().with_file_name("folder-thumb-size.txt") }
 /// Present: folder windows open in the thumbnail view, as last picked (#849).
 pub(crate) fn thumbs_marker() -> PathBuf { icons_marker().with_file_name("folder-thumbs") }
+/// Present: folder windows show the compact spacing, "Decrease space between items" (#1786).
+pub(crate) fn compact_marker() -> PathBuf { icons_marker().with_file_name("folder-compact") }
 /// The size last picked, in logical pixels; 64 by default (the fixed 96 px of before on a 150% screen).
 pub(crate) fn saved_thumb_size() -> i32 {
     fs::read_to_string(thumb_size_file()).ok().and_then(|s| s.trim().parse().ok()).filter(|v| THUMB_SIZES.contains(v)).unwrap_or(64)
 }
+/// The logical icon size of the view currently shown, for the View menu's check mark.
+pub(crate) static VIEW_SIZE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(64);
+pub(crate) fn view_size() -> i32 { VIEW_SIZE.load(Relaxed) }
 pub(crate) const GROUP_HEAD_PAD: i32 = 20; // top padding of the grouped icon view's pictures, so its 36 px date heading clears them
 thread_local! {
     /// Thumbnail view: the file-type icon shown until an item's picture arrives, per system icon -> its thumbnail-list index.
@@ -50,7 +55,7 @@ pub(crate) const BIN: &str = "::{645FF040-5081-101B-9F08-00AA002F954E}";
 pub(crate) static BIN_FULL: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 thread_local! { pub(crate) static BIN_SHOWN: std::cell::Cell<u8> = const { std::cell::Cell::new(0) }; }
 pub(crate) const SIZE_UNKNOWN: u64 = u64::MAX; // a folder whose size the background walk has not found yet
-pub(crate) struct Row { pub(crate) name: String, pub(crate) dir: bool, pub(crate) size: u64, pub(crate) time: u64, pub(crate) icon: i32, pub(crate) thumb: i32, pub(crate) hdr: bool, pub(crate) grp: i8 } // size: SIZE_UNKNOWN = folder size not known yet; time: FILETIME ticks; thumb: -2 not asked, -1 asked, >=0 image-list index; grp: date group 0..7
+pub(crate) struct Row { pub(crate) name: String, pub(crate) dir: bool, pub(crate) size: u64, pub(crate) time: u64, pub(crate) icon: i32, pub(crate) thumb: i32, pub(crate) hdr: bool, pub(crate) grp: i32 } // size: SIZE_UNKNOWN = folder size not known yet; time: FILETIME ticks; thumb: -2 not asked, -1 asked, >=0 image-list index; grp: group number, -1 when not grouped (0..7 by date)
 
 /// Back / forward trail of visited folders (one for the whole window, not per tab).
 #[derive(Default)]
@@ -67,13 +72,15 @@ impl Hist {
 }
 
 // list: the active list (details / plain icon view, or glist when grouped icons are on); main_list: the virtual list;
-// glist: the grouped icon view (non-virtual, so the system list view can draw and fold its date groups)
+// glist: the grouped icon view (non-virtual, so the system list view can draw and fold its groups)
+// groups: the headings by group number; collapsed: the headings of the folded groups (a type's number can change on a reload);
+// hidden: the rows of the folded groups, by group number
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TabScroll { DetailsTop(i32), IconY(i32) }
 
-pub(crate) struct Tab { pub(crate) scroll_history: std::collections::VecDeque<(PathBuf, TabScroll)>, pub(crate) dir: PathBuf, pub(crate) scroll: Option<TabScroll>, pub(crate) selected: Option<Vec<PathBuf>> }
+pub(crate) struct Tab { pub(crate) dir: PathBuf, pub(crate) scroll: Option<TabScroll>, pub(crate) selected: Option<Vec<PathBuf>> }
 impl Tab {
-    pub(crate) fn new(dir: PathBuf) -> Self { Self { dir, scroll_history: Default::default(), scroll: None, selected: None } }
+    pub(crate) fn new(dir: PathBuf) -> Self { Self { dir, scroll: None, selected: None } }
 
     pub(crate) fn set_dir(&mut self, dir: PathBuf) {
         if self.dir != dir { self.scroll = None; self.selected = None; }
@@ -81,13 +88,44 @@ impl Tab {
     }
 }
 
-pub(crate) struct State { pub(crate) list: HWND, pub(crate) main_list: HWND, pub(crate) glist: HWND, pub(crate) grouped_icons: bool, pub(crate) collapsed: u8, pub(crate) hidden: [Vec<Row>; 8], pub(crate) tab: HWND, pub(crate) edit: HWND, pub(crate) dir: PathBuf, pub(crate) rows: Vec<Row>, pub(crate) labels: Vec<String>, pub(crate) thumbs: bool, pub(crate) himl: isize, pub(crate) ghiml: isize, pub(crate) tabs: Vec<Tab>, pub(crate) active: usize, pub(crate) hist: Hist }
+pub(crate) struct State { pub(crate) list: HWND, pub(crate) main_list: HWND, pub(crate) glist: HWND, pub(crate) grouped_icons: bool, pub(crate) groups: Vec<String>, pub(crate) collapsed: std::collections::BTreeSet<String>, pub(crate) hidden: Vec<Vec<Row>>, pub(crate) tab: HWND, pub(crate) edit: HWND, pub(crate) dir: PathBuf, pub(crate) rows: Vec<Row>, pub(crate) labels: Vec<String>, pub(crate) thumbs: bool, pub(crate) himl: isize, pub(crate) ghiml: isize, pub(crate) tabs: Vec<Tab>, pub(crate) active: usize, pub(crate) hist: Hist }
 thread_local! {
-    pub(crate) static ST: RefCell<State> = const { RefCell::new(State { list: 0 as _, main_list: 0 as _, glist: 0 as _, grouped_icons: false, collapsed: 0, hidden: [const { Vec::new() }; 8], tab: 0 as _, edit: 0 as _, dir: PathBuf::new(), rows: vec![], labels: vec![], thumbs: false, himl: 0, ghiml: 0, tabs: vec![], active: 0, hist: Hist { v: vec![], pos: 0 } }) };
+    pub(crate) static ST: RefCell<State> = const { RefCell::new(State { list: 0 as _, main_list: 0 as _, glist: 0 as _, grouped_icons: false, groups: vec![], collapsed: std::collections::BTreeSet::new(), hidden: vec![], tab: 0 as _, edit: 0 as _, dir: PathBuf::new(), rows: vec![], labels: vec![], thumbs: false, himl: 0, ghiml: 0, tabs: vec![], active: 0, hist: Hist { v: vec![], pos: 0 } }) };
 }
-pub(crate) static SORT_COL: AtomicUsize = AtomicUsize::new(0); // 0 name, 1 size, 2 modified
+pub(crate) static SORT_COL: AtomicUsize = AtomicUsize::new(0); // 0 name, 1 modified, 2 type, 3 size
 pub(crate) static SORT_ASC: AtomicBool = AtomicBool::new(true);
 pub(crate) static SHOW_HIDDEN: AtomicBool = AtomicBool::new(false); // Ctrl+H
+/// Present: folder windows show hidden files, as last picked (Ctrl+H or folder menu).
+pub(crate) fn show_hidden_marker() -> PathBuf { mixed_marker().with_file_name("show-hidden") }
+
+pub(crate) fn write_show_hidden_marker(path: &Path, on: bool) {
+    if on {
+        if let Some(d) = path.parent() { let _ = fs::create_dir_all(d); }
+        let _ = fs::write(path, "1");
+    } else {
+        let _ = fs::remove_file(path);
+    }
+}
+
+pub(crate) fn load_show_hidden_from(flag: &AtomicBool, path: &Path) -> bool {
+    let on = path.exists();
+    flag.store(on, Relaxed);
+    on
+}
+
+pub(crate) fn toggle_show_hidden_at(flag: &AtomicBool, path: &Path) -> bool {
+    let on = !flag.fetch_xor(true, Relaxed);
+    write_show_hidden_marker(path, on);
+    on
+}
+
+pub(crate) fn load_show_hidden() {
+    load_show_hidden_from(&SHOW_HIDDEN, &show_hidden_marker());
+}
+
+pub(crate) fn toggle_show_hidden() {
+    toggle_show_hidden_at(&SHOW_HIDDEN, &show_hidden_marker());
+}
 pub(crate) static NAV: AtomicBool = AtomicBool::new(false); // loading from the back / forward trail: do not record it again
 pub(crate) const TAB_MAGIC: usize = 0x5258_5441; // WM_COPYDATA's dwData for it
 pub(crate) const TAB_MOVE_MAGIC: usize = 0x5258_544D; // WM_COPYDATA's dwData for the folder of a moved tab: "slot\0folder"
@@ -128,6 +166,8 @@ pub(crate) const MENU_LOCATION: u32 = 0x9019;
 pub(crate) const MENU_OPEN_TAB: u32 = 0x901A;
 pub(crate) const MENU_RUNAS: u32 = 0x901C;
 pub(crate) const MENU_EDIT: u32 = 0x901D;
+pub(crate) const MENU_SHORTCUT: u32 = 0x901E;
+pub(crate) const MENU_CHECKSUM: u32 = 0x901F;
 
 
 

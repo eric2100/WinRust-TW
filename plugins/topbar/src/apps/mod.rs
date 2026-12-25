@@ -17,14 +17,16 @@ mod icons;
 mod process;
 mod win_icon;
 mod msix;
+mod winfilter;
 
-pub(crate) use exe::{exe_of, exe_raw, collect, hidden_window_of, expand_env, lnk_path, read_link, lnk_target};
+pub(crate) use exe::{exe_of, exe_raw, collect, hidden_window_of, app_has_tray_icon, expand_env, lnk_path, read_link, lnk_target};
+pub(crate) use winfilter::{hidden_pin_action, PinAction};
 use exe::resolve_cmd;
 pub(crate) use icons::{lnk_icon_at, lnk_icon, icon_px, labeled_icon_cap, item_icon, reload_icons};
 use icons::msix_exe_icon;
 pub(crate) use process::{end_app};
 pub(crate) use win_icon::{is_app_frame, win_icon, store_frame_aumid, store_icon_at, proc_aumid};
-pub(crate) use msix::{msix_family, fix_msix_pin, package_dir, pin_order_file, save_pin_order, pin_key, lnk_aumid, win_relaunch_icon, win_relaunch_name, relaunch_icon, win_aumid};
+pub(crate) use msix::{msix_family, fix_msix_pin, package_dir, pin_order_file, save_pin_order, pin_key, lnk_aumid, win_text_prop, icon_res, win_relaunch_icon, win_relaunch_name, relaunch_icon, win_aumid};
 #[cfg(test)]
 pub(crate) use exe::app_style;
 #[cfg(test)]

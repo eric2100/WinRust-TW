@@ -44,7 +44,7 @@ fn wait_menu_event(done_ev: windows_sys::Win32::Foundation::HANDLE, ready: &std:
 }
 
 pub fn show(h: *mut c_void, paths: &[PathBuf], extra: &[(u32, &str)], at: Option<windows_sys::Win32::Foundation::POINT>, undoable: bool) -> Result<MenuChoice> {
-    show_impl(h, paths, extra, at, undoable, None)
+    show_impl(h, paths, extra, at, undoable, false, None)
 }
 
 #[path = "../first_layer.rs"]
@@ -52,19 +52,19 @@ mod first_layer;
 pub(crate) use first_layer::{QuickState,settings as menu_settings};
 use first_layer::*;
 
-pub fn show_quick(h: *mut c_void, paths: &[PathBuf], extra: &[(u32, &str)], at: Option<windows_sys::Win32::Foundation::POINT>) -> (Result<MenuChoice>, QuickState) {
+pub fn show_quick(h: *mut c_void, paths: &[PathBuf], extra: &[(u32, &str)], shortcut: bool, at: Option<windows_sys::Win32::Foundation::POINT>) -> (Result<MenuChoice>, QuickState) {
     let shared = std::sync::Arc::new(std::sync::Mutex::new(QuickState::default()));
-    let mut result = show_impl(h, paths, extra, at, true, Some(shared.clone()));
+    let mut result = show_impl(h, paths, extra, at, true, shortcut, Some(shared.clone()));
     let mut state = std::mem::take(&mut *shared.lock().unwrap());
     if result.is_err() && !state.built {
-        let (id, shares) = crate::menus::quick_menu(h, paths, extra, at, |m| unsafe { state.build(HMENU::default(), HMENU(m),kind(paths)) });
+        let (id, shares) = crate::menus::quick_menu(h, paths, extra, shortcut, at, |m| unsafe { state.build(HMENU::default(), HMENU(m),kind(paths)) });
         state.shares = shares;
         result = Ok(if id == 0 { MenuChoice::Dismissed } else { MenuChoice::Custom(id) });
     }
     (result, state)
 }
 
-fn show_impl(h: *mut c_void, paths: &[PathBuf], extra: &[(u32, &str)], at: Option<windows_sys::Win32::Foundation::POINT>, undoable: bool, quick: Option<std::sync::Arc<std::sync::Mutex<QuickState>>>) -> Result<MenuChoice> {
+fn show_impl(h: *mut c_void, paths: &[PathBuf], extra: &[(u32, &str)], at: Option<windows_sys::Win32::Foundation::POINT>, undoable: bool, shortcut: bool, quick: Option<std::sync::Arc<std::sync::Mutex<QuickState>>>) -> Result<MenuChoice> {
     use std::sync::{Arc, atomic::{AtomicBool, Ordering::Relaxed}, mpsc};
     use windows_sys::Win32::System::Threading::{CreateEventW, SetEvent};
     if SHELL_MENU_BUSY.swap(true, Relaxed) { return Ok(MenuChoice::Dismissed); }
@@ -170,7 +170,7 @@ fn show_impl(h: *mut c_void, paths: &[PathBuf], extra: &[(u32, &str)], at: Optio
                 let mut state = QuickState::default();
                 let labels: Vec<_> = extra_owned.iter().map(|(id,t)| (*id,t.as_str())).collect();
                 let at = windows_sys::Win32::Foundation::POINT { x: pt.x, y: pt.y };
-                let (choice, shares) = crate::menus::quick_menu(host.0, &paths_owned, &labels, Some(at), |m| state.build(menu, HMENU(m),kind(&paths_owned)));
+                let (choice, shares) = crate::menus::quick_menu(host.0, &paths_owned, &labels, shortcut, Some(at), |m| state.build(menu, HMENU(m),kind(&paths_owned)));
                 state.shares = shares;
                 *q.lock().unwrap() = state;
                 choice as i32

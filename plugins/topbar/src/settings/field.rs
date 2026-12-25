@@ -6,6 +6,7 @@ use super::*;
 pub(super) enum FieldMode {
     Import,
     Rename(usize),
+    ShotPrefix,
 }
 
 /// The one text box open in the settings window, drawn in its row (no pop-up window).
@@ -63,14 +64,14 @@ pub(super) fn open_field(mode: FieldMode, text: String) {
 fn rename_look(k: usize, s: &str) -> Result<(), String> {
     let name = clean_name(s);
     if name.is_empty() {
-        return Err(t!("Имя не может быть пустым", "The name cannot be empty", ja: "名前は空にできません", pt: "O nome não pode ficar vazio", zh: "名称不能为空", tw: "名稱不可為空白", uk: "Ім'я не може бути порожнім").to_string());
+        return Err(t!("Имя не может быть пустым", "The name cannot be empty", ja: "名前は空にできません", pt: "O nome não pode ficar vazio", zh: "名称不能为空", es: "El nombre no puede estar vacío", tw: "名稱不可為空白", uk: "Ім'я не може бути порожнім").to_string());
     }
     let mut list = i18n::style::themes();
     let Some(old) = list.get(k).map(|t| t.name.clone()) else {
-        return Err(t!("Этот вид больше не существует", "This look no longer exists", ja: "この外観はもうありません", pt: "Esta aparência não existe mais", zh: "此外观已不存在", tw: "此外觀已不存在", uk: "Цього вигляду більше не існує").to_string());
+        return Err(t!("Этот вид больше не существует", "This look no longer exists", ja: "この外観はもうありません", pt: "Esta aparência não existe mais", zh: "此外观已不存在", es: "Este aspecto ya no existe", tw: "此外觀已不存在", uk: "Цього вигляду більше не існує").to_string());
     };
     if list.iter().enumerate().any(|(i, t)| i != k && t.name.to_lowercase() == name.to_lowercase()) {
-        return Err(t!("Такое имя уже есть", "That name is already used", ja: "その名前はすでに使われています", pt: "Esse nome já está em uso", zh: "该名称已被使用", tw: "此名稱已被使用", uk: "Таке ім'я вже існує").to_string());
+        return Err(t!("Такое имя уже есть", "That name is already used", ja: "その名前はすでに使われています", pt: "Esse nome já está em uso", zh: "该名称已被使用", es: "Ese nombre ya está en uso", tw: "此名稱已被使用", uk: "Таке ім'я вже існує").to_string());
     }
     if name == old {
         return Ok(());
@@ -95,11 +96,11 @@ fn rename_look(k: usize, s: &str) -> Result<(), String> {
 
 fn import_code(s: &str) -> Result<(), String> {
     let Some(mut th) = i18n::style::Theme::from_share_code(s) else {
-        return Err(t!("Это не код вида WinRust", "This is not a WinRust look code", ja: "WinRust の外観コードではありません", pt: "Este não é um código de aparência do WinRust", zh: "这不是 WinRust 外观代码", tw: "這不是 WinRust 外觀代碼", uk: "Це не код вигляду WinRust").to_string());
+        return Err(t!("Это не код вида WinRust", "This is not a WinRust look code", ja: "WinRust の外観コードではありません", pt: "Este não é um código de aparência do WinRust", zh: "这不是 WinRust 外观代码", es: "Este no es un código de aspecto de WinRust", tw: "這不是 WinRust 外觀代碼", uk: "Це не код вигляду WinRust").to_string());
     };
     let mut list = i18n::style::themes();
     let name = clean_name(&th.name);
-    let base = if name.is_empty() { t!("Импортированный вид", "Imported look", ja: "インポートした外観", pt: "Aparência importada", zh: "导入的外观", tw: "匯入的外觀", uk: "Імпортований вигляд").to_string() } else { name };
+    let base = if name.is_empty() { t!("Импортированный вид", "Imported look", ja: "インポートした外観", pt: "Aparência importada", zh: "导入的外观", es: "Aspecto importado", tw: "匯入的外觀", uk: "Імпортований вигляд").to_string() } else { name };
     th.name = unique_look_name(&list, &base);
     list.push(th);
     i18n::style::save_themes(&list);
@@ -145,6 +146,7 @@ unsafe fn field_commit(h: HWND) {
     let Some(fl) = FIELD.with(|f| f.borrow().clone()) else { return };
     let res = match fl.mode {
         FieldMode::Import => import_code(&fl.text),
+        FieldMode::ShotPrefix => screenshots::save_prefix(&fl.text),
         FieldMode::Rename(k) => rename_look(k, &fl.text),
     };
     match res {
@@ -202,7 +204,7 @@ pub(super) unsafe fn field_key(h: HWND, vk: u16) {
         _ if ctrl && vk == b'V' as u16 => {
             if let Some(pasted) = super::hist::get_text_capped(h, 2048) {
                 let add = match FIELD.with(|f| f.borrow().as_ref().map(|fl| fl.mode.clone())) {
-                    Some(FieldMode::Rename(_)) => pasted.replace(['\t', '\r', '\n'], " "),
+                    Some(FieldMode::Rename(_) | FieldMode::ShotPrefix) => pasted.replace(['\t', '\r', '\n'], " "),
                     _ => pasted.chars().filter(|c| !c.is_whitespace() && !c.is_control()).collect(),
                 };
                 field_edit(h, |fl| field_insert(fl, &add));

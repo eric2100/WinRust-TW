@@ -1,17 +1,18 @@
-use crate::catalog::{BLOCK, DEF_PROCS, Group, HOSTS_BEGIN, WINGET_TASK, regs, services, upd_services};
+use crate::catalog::{BLOCK, DEF_PROCS, Group, HOSTS_BEGIN, UPD_TASKS, WINGET_TASK, regs, services, upd_services};
 use crate::probe::{
     Val, defender_exclusions, defender_paths, has_winget, hosts_block, hosts_path, ps, psq,
     read_hosts, reg_set, reg_val, run, start_mode, task_enabled, undo_path,
-    updater_tasks, write_hosts,
+    tasks, write_hosts,
 };
 use std::{
     env,
     fs::{self, File, OpenOptions},
     io::{self, Write},
+    path::PathBuf,
 };
 use winrust_common::{
     t, tf,
-    tweaks::{bg_regs, ntfs_regs, vbs_regs},
+    tweaks::{TELEMETRY_TASKS, bg_regs, ntfs_regs, vbs_regs},
 };
 
 pub(crate) fn plan(g: Group) {
@@ -34,17 +35,22 @@ pub(crate) fn plan(g: Group) {
     for (key, value, data, why) in regs {
         let state = match reg_val(key, value) {
             Val::Dword(d) if d == data => t!("уже установлено", "already set", ja: "設定済み", pt: "já definido", zh: "已设置", es: "ya establecido", de: "bereits gesetzt", fr: "déjà configuré", tr: "zaten ayarlı", tw: "已設定", uk: "уже встановлено").to_string(),
-            Val::Dword(d) => tf!("{d} -> {data}", "{d} -> {data}", ja: "{d} -> {data}", pt: "{d} -> {data}", zh: "{d} -> {data}", tw: "{d} -> {data}", uk: "{d} -> {data}"),
+            Val::Dword(d) => tf!("{d} -> {data}", "{d} -> {data}", ja: "{d} -> {data}", pt: "{d} -> {data}", zh: "{d} -> {data}", es: "{d} -> {data}", tw: "{d} -> {data}", uk: "{d} -> {data}"),
             Val::Missing => tf!("(нет) -> {data}", "(none) -> {data}", ja: "(なし) -> {data}", pt: "(nenhum) -> {data}", zh: "（无） -> {data}", es: "(nada) -> {data}", de: "(keine) -> {data}", fr: "(aucun) -> {data}", tr: "(yok) -> {data}", tw: "（無） -> {data}", uk: "(немає) -> {data}"),
             Val::Other => t!("не DWORD, не трогаем", "not a DWORD, left alone", ja: "DWORD ではないため変更しません", pt: "não é DWORD, mantido", zh: "不是 DWORD，保持不变", es: "no es un DWORD, se deja como está", de: "kein DWORD, bleibt unverändert", fr: "n’est pas un DWORD, laissé inchangé", tr: "DWORD değil, dokunulmadı", tw: "非 DWORD 類型，保持不變", uk: "не DWORD, не чіпаємо").into(),
         };
         println!("{}", tf!("  политика  {0:<34} {1}   ({2})", "  policy  {0:<34} {1}   ({2})", ja: "  ポリシー  {0:<34} {1}   ({2})", pt: "  política  {0:<34} {1}   ({2})", zh: "  策略    {0:<34} {1}   ({2})", es: "  directiva {0:<34} {1}   ({2})", de: "  Richtlinie {0:<34} {1}   ({2})", fr: "  stratégie  {0 :<34} {1}   ({2})", tr: "  ilke    {0:<34} {1}   ({2})", tw: "  原則    {0:<34} {1}   ({2})", uk: "  політика  {0:<34} {1}   ({2})", value, state, why));
     }
+    let list = match g {
+        Group::Base => tasks(TELEMETRY_TASKS),
+        Group::Updaters => tasks(UPD_TASKS),
+        _ => vec![],
+    };
+    for t in list {
+        println!("{}", tf!("  задача  {0}   -> disabled", "  task    {0}   -> disabled", ja: "  タスク  {0}   -> disabled", pt: "  tarefa  {0}   -> disabled", zh: "  任务    {0}   -> disabled", es: "  tarea   {0}   -> deshabilitada", de: "  Aufgabe    {0}   -> disabled", fr: "  tâche    {0}   -> désactivée", tr: "  görev   {0}   -> kapalı", tw: "  工作    {0}   -> disabled", uk: "  завдання  {0}   -> вимкнено", t));
+    }
     match g {
         Group::Updaters => {
-            for t in updater_tasks() {
-                println!("{}", tf!("  задача  {0}   -> disabled", "  task    {0}   -> disabled", ja: "  タスク  {0}   -> disabled", pt: "  tarefa  {0}   -> disabled", zh: "  任务    {0}   -> disabled", es: "  tarea   {0}   -> deshabilitada", de: "  Aufgabe    {0}   -> disabled", fr: "  tâche    {0}   -> désactivée", tr: "  görev   {0}   -> kapalı", tw: "  工作    {0}   -> disabled", uk: "  завдання  {0}   -> вимкнено", t));
-            }
             let winget = if has_winget() {
                 t!("еженедельно winget upgrade --all", "weekly winget upgrade --all", ja: "毎週 winget upgrade --all", pt: "semanalmente winget upgrade --all", zh: "每周 winget upgrade --all", es: "winget upgrade --all semanal", de: "wöchentlich winget upgrade --all", fr: "mise à jour hebdomadaire avec winget upgrade --all", tr: "haftalık winget upgrade --all", tw: "每週執行 winget upgrade --all", uk: "щотижнево winget upgrade --all")
             } else {
@@ -65,11 +71,21 @@ pub(crate) fn plan(g: Group) {
     }
 }
 
-struct Log(File);
+struct Log(File, PathBuf);
 
 impl Log {
     fn line(&mut self, s: &str) -> Result<(), String> {
         writeln!(self.0, "{s}").and_then(|_| self.0.flush()).map_err(|e| e.to_string())
+    }
+
+    fn len(&self) -> u64 {
+        self.0.metadata().map_or(0, |m| m.len())
+    }
+
+    /// Takes back the lines after `len`: what they undo did not happen. An empty undo file is removed at the end, so the
+    /// group does not show as applied.
+    fn cut(&self, len: u64) {
+        let _ = OpenOptions::new().write(true).open(&self.1).and_then(|f| f.set_len(len));
     }
 }
 
@@ -118,7 +134,22 @@ fn apply_regs(list: &[(&str, &str, u32, &str)], log: &mut Log) -> Result<u32, St
         log.line(&format!("reg|{key}|{value}|{old}"))?;
         let ok = reg_set(key, value, *data);
         failed += !ok as u32;
-        println!("{}", tf!("{0}  {value} = {data}", "{0}  {value} = {data}", ja: "{0}  {value} = {data}", pt: "{0}  {value} = {data}", zh: "{0}  {value} = {data}", tw: "{0}  {value} = {data}", uk: "{0}  {value} = {data}", done(ok)));
+        println!("{}", tf!("{0}  {value} = {data}", "{0}  {value} = {data}", ja: "{0}  {value} = {data}", pt: "{0}  {value} = {data}", zh: "{0}  {value} = {data}", es: "{0}  {value} = {data}", tw: "{0}  {value} = {data}", uk: "{0}  {value} = {data}", done(ok)));
+    }
+    Ok(failed)
+}
+
+fn apply_tasks(list: &[&str], log: &mut Log) -> Result<u32, String> {
+    let mut failed = 0;
+    for t in tasks(list) {
+        if task_enabled(&t) != Some(true) {
+            println!("{}", tf!("пропуск {t}: уже отключена", "skip   {t}: already disabled", ja: "スキップ {t}: すでに無効です", pt: "ignorar {t}: já está desativada", zh: "跳过   {t}：已禁用", es: "omite  {t}: ya deshabilitada", de: "überspr. {t}: bereits deaktiviert", fr: "ignoré   {t} : déjà désactivée", tr: "atla   {t}: zaten kapalı", tw: "略過   {t}：已停用", uk: "пропуск {t}: уже вимкнено"));
+            continue;
+        }
+        log.line(&format!("task|{t}"))?;
+        let ok = run("schtasks.exe", &["/change", "/tn", &t, "/disable"]).0;
+        failed += !ok as u32;
+        println!("{}", tf!("{0}  {t}: отключена", "{0}  {t}: disabled", ja: "{0}  {t}: 無効にしました", pt: "{0}  {t}: desativada", zh: "{0}  {t}：已禁用", es: "{0}  {t}: deshabilitada", de: "{0}  {t}: deaktiviert", fr: "{0}  {t} : désactivée", tr: "{0}  {t}: kapatıldı", tw: "{0}  {t}：已停用", uk: "{0}  {t}: вимкнено", done(ok)));
     }
     Ok(failed)
 }
@@ -133,20 +164,11 @@ pub(crate) fn can_replace_updaters(winget_present: bool) -> Result<(), String> {
 
 fn apply_updaters(log: &mut Log) -> Result<u32, String> {
     can_replace_updaters(has_winget())?;
-    let mut failed = apply_services(&upd_services(), log)?;
-    for t in updater_tasks() {
-        if task_enabled(&t) != Some(true) {
-            println!("{}", tf!("пропуск {t}: уже отключена", "skip   {t}: already disabled", ja: "スキップ {t}: すでに無効です", pt: "ignorar {t}: já está desativada", zh: "跳过   {t}：已禁用", es: "omite  {t}: ya deshabilitada", de: "überspr. {t}: bereits deaktiviert", fr: "ignoré   {t} : déjà désactivée", tr: "atla   {t}: zaten kapalı", tw: "略過   {t}：已停用", uk: "пропуск {t}: уже вимкнено"));
-            continue;
-        }
-        log.line(&format!("task|{t}"))?;
-        let ok = run("schtasks.exe", &["/change", "/tn", &t, "/disable"]).0;
-        failed += !ok as u32;
-        println!("{}", tf!("{0}  {t}: отключена", "{0}  {t}: disabled", ja: "{0}  {t}: 無効にしました", pt: "{0}  {t}: desativada", zh: "{0}  {t}：已禁用", es: "{0}  {t}: deshabilitada", de: "{0}  {t}: deaktiviert", fr: "{0}  {t} : désactivée", tr: "{0}  {t}: kapatıldı", tw: "{0}  {t}：已停用", uk: "{0}  {t}: вимкнено", done(ok)));
-    }
+    // our task first: without it the apps' own updaters have to stay on
     if task_enabled(WINGET_TASK).is_some() {
         println!("{}", tf!("пропуск {WINGET_TASK}: уже есть", "skip   {WINGET_TASK}: already there", ja: "スキップ {WINGET_TASK}: すでにあります", pt: "ignorar {WINGET_TASK}: já existe", zh: "跳过   {WINGET_TASK}：已存在", es: "omite  {WINGET_TASK}: ya existe", de: "überspr. {WINGET_TASK}: bereits vorhanden", fr: "ignoré   {WINGET_TASK} : déjà présent", tr: "atla   {WINGET_TASK}: zaten var", tw: "略過   {WINGET_TASK}：已存在", uk: "пропуск {WINGET_TASK}: уже є"));
     } else {
+        let before = log.len();
         log.line(&format!("newtask|{WINGET_TASK}"))?;
         // as the signed-in user (winget is a per-user app), elevated so installers do not ask; no window (conhost --headless).
         // Nothing is looked up in folders the user can write (PATH, the WindowsApps alias, their PowerShell modules): a planted
@@ -165,10 +187,13 @@ fn apply_updaters(log: &mut Log) -> Result<u32, String> {
              Register-ScheduledTask -TaskPath '\\WinRust\\' -TaskName 'Update apps' -Action $a -Trigger $t -Settings $s -Principal $p -Force -ErrorAction Stop | Out-Null"
         );
         let ok = ps(&script).0;
-        failed += !ok as u32;
         println!("{}", tf!("{0}  {WINGET_TASK}: еженедельно winget upgrade --all (в воскресенье в 12:00 или при следующем запуске)", "{0}  {WINGET_TASK}: weekly winget upgrade --all (Sunday 12:00, or at the next start)", ja: "{0}  {WINGET_TASK}: 毎週 winget upgrade --all (日曜 12:00、または次回起動時)", pt: "{0}  {WINGET_TASK}: winget upgrade --all semanalmente (domingo às 12:00 ou na próxima inicialização)", zh: "{0}  {WINGET_TASK}：每周 winget upgrade --all（周日 12:00，或下次启动时）", es: "{0}  {WINGET_TASK}: winget upgrade --all semanal (domingo 12:00, o en el próximo inicio)", de: "{0}  {WINGET_TASK}: wöchentlich winget upgrade --all (sonntags 12:00 Uhr oder beim nächsten Start)", fr: "{0}  {WINGET_TASK} : mise à jour hebdomadaire avec winget upgrade --all (dimanche à 12 :00, ou au prochain démarrage)", tr: "{0}  {WINGET_TASK}: haftalık winget upgrade --all (Pazar 12.00 veya sonraki açılışta)", tw: "{0}  {WINGET_TASK}：每週執行 winget upgrade --all（週日 12:00，或於下次啟動時）", uk: "{0}  {WINGET_TASK}: щотижнево winget upgrade --all (щонеділі о 12:00 або під час наступного запуску)", done(ok)));
+        if !ok {
+            log.cut(before);
+            return Ok(1);
+        }
     }
-    Ok(failed)
+    Ok(apply_services(&upd_services(), log)? + apply_tasks(UPD_TASKS, log)?)
 }
 
 fn apply_defender(log: &mut Log) -> Result<u32, String> {
@@ -179,6 +204,7 @@ fn apply_defender(log: &mut Log) -> Result<u32, String> {
         println!("{}", t!("пропуск новых исключений нет", "skip   nothing new to exclude", ja: "スキップ 新しく除外するものはありません", pt: "ignorar nada novo para excluir", zh: "跳过   没有新的排除项", es: "omite  nada nuevo que excluir", de: "überspr. keine neuen Ausschlüsse", fr: "ignoré   rien de nouveau à exclure", tr: "atla   yeni istisna yok", tw: "略過   沒有新的排除項目", uk: "пропуск: нових винятків немає"));
         return Ok(0);
     }
+    let before = log.len();
     for p in &paths {
         log.line(&format!("mpx|path|{p}"))?;
     }
@@ -194,6 +220,10 @@ fn apply_defender(log: &mut Log) -> Result<u32, String> {
         cmd += &format!(" -ExclusionProcess {}", list(&procs));
     }
     let ok = ps(&cmd).0;
+    if !ok {
+        let _ = ps(&cmd.replacen("Add-", "Remove-", 1)); // in case a part of them got in
+        log.cut(before);
+    }
     for p in paths.iter().map(String::as_str).chain(procs.iter().copied()) {
         println!("{}", tf!("{0}  исключить {1}", "{0}  exclude {1}", ja: "{0}  除外 {1}", pt: "{0}  excluir {1}", zh: "{0}  排除 {1}", es: "{0}  excluir {1}", de: "{0}  Ausschluss {1}", fr: "{0}  exclusion {1}", tr: "{0}  istisna {1}", tw: "{0}  排除 {1}", uk: "{0}  виключити {1}", done(ok), p));
     }
@@ -231,10 +261,14 @@ pub(crate) fn apply(g: Group) -> Result<(), String> {
     let d = dir.display().to_string();
     let _ = run("icacls.exe", &[&d, "/setowner", "*S-1-5-32-544", "/Q"]);
     let _ = run("icacls.exe", &[&d, "/inheritance:r", "/grant:r", "*S-1-5-32-544:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-545:(OI)(CI)RX", "/Q"]);
-    let f = OpenOptions::new().create(true).append(true).open(&path).map_err(|e| tf!("{}: {e}", "{}: {e}", ja: "{}: {e}", pt: "{}: {e}", zh: "{}: {e}", fr: "{} : {e}", tw: "{}：{e}", uk: "{}: {e}", path.display()))?;
-    let mut log = Log(f);
+    let f = OpenOptions::new().create(true).append(true).open(&path).map_err(|e| tf!("{}: {e}", "{}: {e}", ja: "{}: {e}", pt: "{}: {e}", zh: "{}: {e}", es: "{}: {e}", fr: "{} : {e}", tw: "{}：{e}", uk: "{}: {e}", path.display()))?;
+    let mut log = Log(f, path.clone());
     let result = (|| Ok::<u32, String>(match g {
-        Group::Base => apply_services(&services(), &mut log)? + apply_regs(&regs(), &mut log)?,
+        Group::Base => {
+            let failed = apply_services(&services(), &mut log)? + apply_regs(&regs(), &mut log)?;
+            apply_tasks(TELEMETRY_TASKS, &mut log)?; // a task this Windows refuses to disable is printed, but must not fail the install
+            failed
+        }
         Group::Updaters => apply_updaters(&mut log)?,
         Group::Defender => apply_defender(&mut log)?,
         Group::Ntfs => apply_regs(&ntfs_regs(), &mut log)?,

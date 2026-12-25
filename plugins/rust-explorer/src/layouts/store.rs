@@ -44,6 +44,42 @@ pub(super) fn validate(text: &str) -> io::Result<((i32, i32), Points)> {
     Ok((grid, points))
 }
 
+/// The layout key follows a completed rename; every other saved cell (including disconnected screens) stays intact.
+fn renamed_position_text(text: &str, old: &str, new: &str) -> io::Result<Option<String>> {
+    let (_, points) = validate(text)?;
+    if !points.contains_key(old) || old == new { return Ok(None); }
+    Ok(Some(text.lines().filter_map(|line| {
+        let mut fields = line.splitn(3, '\t');
+        match (fields.next(), fields.next(), fields.next()) {
+            (Some(x), Some(y), Some(name)) if x != "#cell" && name == old => Some(format!("{x}\t{y}\t{new}\n")),
+            // the rename went through, so this cell belongs to a file that is gone
+            (Some(x), Some(_), Some(name)) if x != "#cell" && name == new => None,
+            _ => Some(format!("{line}\n")),
+        }
+    }).collect()))
+}
+
+/// Append newly created icon positions while leaving every existing saved cell intact (including off-screen ones).
+/// `stale`: a new item's name whose saved cell belongs to a deleted file.
+fn add_positions_text(text: &str, entries: &[(String, (i32, i32))], stale: Option<&str>) -> io::Result<Option<String>> {
+    let (_, mut points) = validate(text)?;
+    let mut out = text.to_owned();
+    if let Some(name) = stale.filter(|name| points.remove(*name).is_some()) {
+        out = text.lines().filter(|l| l.starts_with("#cell\t") || l.splitn(3, '\t').nth(2) != Some(name)).map(|l| format!("{l}\n")).collect();
+    }
+    let mut taken: HashSet<(i32, i32)> = points.values().copied().collect();
+    let mut added = false;
+    for (name, p) in entries {
+        if name.is_empty() || name.contains(['\r', '\n', '\0']) || p.0.unsigned_abs() > 1_000_000 || p.1.unsigned_abs() > 1_000_000 { continue; }
+        if !points.contains_key(name) && taken.insert(*p) {
+            out.push_str(&format!("{}\t{}\t{name}\n", p.0, p.1));
+            points.insert(name.clone(), *p);
+            added = true;
+        }
+    }
+    Ok(added.then_some(out))
+}
+
 pub(super) fn unique() -> String {
     static SERIAL: AtomicUsize = AtomicUsize::new(0);
     format!("{}-{}-{}", SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos(),
@@ -180,6 +216,18 @@ impl Store {
         self.remember(text)
     }
 
+    pub(super) fn rename_position(&self, old: &str, new: &str) -> io::Result<()> {
+        let Some(text) = self.current()? else { return Ok(()) };
+        if let Some(renamed) = renamed_position_text(&text, old, new)? { self.persist(&renamed)?; }
+        Ok(())
+    }
+
+    pub(super) fn add_positions(&self, entries: &[(String, (i32, i32))], stale: Option<&str>) -> io::Result<()> {
+        let Some(text) = self.current()? else { return Ok(()) };
+        if let Some(updated) = add_positions_text(&text, entries, stale)? { self.persist(&updated)?; }
+        Ok(())
+    }
+
     pub(super) fn arrange(&self) -> io::Result<()> {
         if let Some(data) = self.current()? { self.remember(&data)?; }
         match fs::remove_file(&self.live) {
@@ -191,7 +239,7 @@ impl Store {
     pub(super) fn restore(&self, chosen: &CopyPoint, visible: &str, names: &[String]) -> io::Result<()> {
         let (_, points) = validate(&chosen.data)?;
         if !names.iter().any(|name| points.contains_key(name)) {
-            return Err(io::Error::other(t!("Нет совпадающих значков.", "No matching icons on this desktop.", tw: "此桌面上沒有相符的圖示。", zh: "当前桌面没有匹配的图标。", uk: "Немає відповідних значків.")));
+            return Err(io::Error::other(t!("Нет совпадающих значков.", "No matching icons on this desktop.", tw: "此桌面上沒有相符的圖示。", zh: "当前桌面没有匹配的图标。", es: "No hay iconos coincidentes en este escritorio.", uk: "Немає відповідних значків.")));
         }
         let previous = self.current()?.unwrap_or_else(|| visible.to_owned());
         let rollback = CopyPoint::new(0, &previous)?;

@@ -34,7 +34,7 @@ fn read_at<F: Read + Seek>(f: &mut F, pos: u64, n: usize) -> io::Result<Vec<u8>>
 // needs to keep every entry after the directory has been validated.
 fn central_directory<F: Read + Seek>(f: &mut F, mut visit: impl FnMut(Cow<'_, str>, Entry)) -> io::Result<()> {
     #[cfg(windows)]
-    let code_page = unsafe { windows_sys::Win32::Globalization::GetACP() };
+    let code_page = unsafe { windows_sys::Win32::Globalization::GetOEMCP() };
     #[cfg(not(windows))]
     let code_page = 0;
     let end = f.seek(SeekFrom::End(0))?;
@@ -101,8 +101,8 @@ fn central_directory<F: Read + Seek>(f: &mut F, mut visit: impl FnMut(Cow<'_, st
 
 pub(super) const CP437_HIGH: &str = "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■\u{a0}";
 
-/// Preserve UTF-8 first. Chinese Windows tools can write unflagged CP936 names;
-/// try it strictly only on a CP936 system, then retain the ZIP CP437 fallback.
+/// Preserve UTF-8 first. Windows tools write unflagged names in the system's OEM code page (936 in China, 866 in
+/// Russia, 850 in Western Europe): try it strictly, then retain the ZIP CP437 fallback.
 pub(super) fn decode_name(b: &[u8], flags: u16, code_page: u32) -> Cow<'_, str> {
     #[cfg(not(windows))]
     let _ = code_page;
@@ -111,9 +111,9 @@ pub(super) fn decode_name(b: &[u8], flags: u16, code_page: u32) -> Cow<'_, str> 
         Err(_) if flags & 0x800 != 0 => String::from_utf8_lossy(b),
         Err(_) => {
             #[cfg(windows)]
-            if code_page == 936 {
+            if !matches!(code_page, 0 | 437 | 65001) {
                 use windows_sys::Win32::Globalization::{MB_ERR_INVALID_CHARS, MultiByteToWideChar};
-                // Each input byte contributes at most one UTF-16 unit in CP936.
+                // Each input byte contributes at most one UTF-16 unit in these code pages.
                 let mut wide = vec![0u16; b.len()];
                 if let Ok(len) = i32::try_from(b.len()) {
                     let written = unsafe { MultiByteToWideChar(code_page, MB_ERR_INVALID_CHARS, b.as_ptr(), len, wide.as_mut_ptr(), len) };
@@ -131,7 +131,7 @@ pub(super) fn decode_name(b: &[u8], flags: u16, code_page: u32) -> Cow<'_, str> 
 }
 
 /// The path of an entry under `out`, or None for one that would land outside it (zip-slip) or has no name.
-pub(super) fn safe_path(out: &Path, name: &str) -> Result<Option<PathBuf>, String> {
+pub fn safe_path(out: &Path, name: &str) -> Result<Option<PathBuf>, String> {
     let mut p = out.to_path_buf();
     let mut any = false;
     for c in name.replace('\\', "/").split('/') {
@@ -140,7 +140,7 @@ pub(super) fn safe_path(out: &Path, name: &str) -> Result<Option<PathBuf>, Strin
             ".." => return Err(format!("{name}: {}", winrust_common::t!("Имя ведёт за пределы папки", "the name leads out of the folder", zh: "路径超出目标文件夹", tw: "路徑超出目的資料夾", ja: "パスが展開先の外を指しています", pt: "Caminho fora da pasta de destino", cs: "Cesta vede mimo cílovou složku", es: "La ruta sale de la carpeta de destino", de: "Pfad außerhalb des Zielordners", fr: "Chemin hors du dossier cible", tr: "Yol hedef klasörün dışında", ko: "대상 폴더를 벗어난 경로", uk: "Шлях виходить за межі теки"))),
             _ if Path::new(c).components().any(|k| !matches!(k, Component::Normal(_))) || c.contains(':') => return Err(format!("{name}: {}", winrust_common::t!("Неверное имя", "bad name", zh: "文件名无效", tw: "檔名無效", ja: "ファイル名が無効です", pt: "Nome inválido", cs: "Neplatný název", es: "Nombre no válido", de: "Ungültiger Name", fr: "Nom invalide", tr: "Geçersiz ad", ko: "잘못된 이름", uk: "Хибне ім’я"))),
             _ => {
-                p.push(c);
+                p.push(plain_name(c));
                 any = true;
             }
         }
@@ -254,11 +254,7 @@ fn extract_where(archive: &Path, out: &Path, pick: impl Fn(&str) -> Option<Strin
         if let Some(d) = path.parent() {
             fs::create_dir_all(d).map_err(ctx)?;
         }
-        // entries that differ only in case (or repeat) must not overwrite each other
-        let path = match (path.parent(), path.file_name()) {
-            (Some(d), Some(n)) if path.is_file() => crate::jobs::free_name(d, &n.to_string_lossy(), false),
-            _ => path,
-        };
+        let path = unused(path);
         let mut w = BufWriter::with_capacity(1 << 20, fs::File::create(&path).map_err(ctx)?);
         let src = io::BufReader::with_capacity(1 << 16, (&mut f).take(e.csize));
         let (crc, size) = match e.method {

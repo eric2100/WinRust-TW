@@ -15,9 +15,12 @@ mod layout;
 mod lifecycle;
 mod menus;
 mod mouse;
+mod navigate;
 mod row_actions;
 
+pub use layout::REPAINT_TIMER;
 pub use menus::set_menu_theme;
+pub use navigate::{EDIT_KEYS, LIST_KEYS};
 #[cfg(test)]
 pub use row_actions::descendants;
 
@@ -25,6 +28,7 @@ pub use row_actions::descendants;
 pub enum Btn {
     RunTask,
     EndTask,
+    Restart,
     Efficiency,
     More,
     SvcStart,
@@ -130,6 +134,7 @@ impl Ui {
 pub enum Act {
     RunTask,
     EndTask,
+    Restart,
     EndTree,
     Efficiency,
     Suspend(bool),
@@ -202,7 +207,12 @@ pub struct App {
     pub search_rect: Cell<R>,
     pub run_rect: Cell<R>,
     pub last_tick: Cell<Instant>,
+    /// A reading of the system runs in the background; its result comes through `gathered` with a `GATHERED` message.
+    pub gathering: Cell<bool>,
+    pub gathered: (std::sync::mpsc::Sender<Gathered>, std::sync::mpsc::Receiver<Gathered>),
 }
+
+pub const GATHERED: u32 = WM_APP + 0x51;
 
 pub(super) fn layout_log_path() -> Option<&'static std::ffi::OsString> {
     static P: std::sync::OnceLock<Option<std::ffi::OsString>> = std::sync::OnceLock::new();
@@ -242,10 +252,15 @@ mod tests {
     #[test]
     fn update_speed_matches_the_windows_choices() {
         use super::App;
-        assert_eq!(App::speed_ms(0), Some(500)); // высокая
-        assert_eq!(App::speed_ms(1), Some(1000)); // обычная
-        assert_eq!(App::speed_ms(2), Some(4000)); // низкая
+        for (speed, interval, floor) in [(0, 500, 400), (1, 1000, 900), (2, 4000, 3900)] {
+            assert_eq!(App::speed_ms(speed), Some(interval));
+            assert_eq!(App::refresh_floor_ms(speed, false), Some(floor)); // allow timer jitter
+            assert_eq!(App::refresh_floor_ms(speed, true), Some(4900)); // tray unchanged
+        }
         assert_eq!(App::speed_ms(3), None); // приостановлено: такта нет вовсе
+        for hidden in [false, true] {
+            assert_eq!(App::refresh_floor_ms(3, hidden), None);
+        }
     }
 
     #[test]

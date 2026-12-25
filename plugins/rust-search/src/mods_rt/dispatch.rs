@@ -31,6 +31,19 @@ pub unsafe fn clipboard_changed() {
     event("clipboard", |sc, f| fire(sc, f, (text.clone(),)));
 }
 
+pub(super) fn search_change(was: bool, open: bool) -> Option<&'static str> {
+    (was != open).then_some(if open { "search_opened" } else { "search_closed" })
+}
+
+/// The card was shown (`open`: as search, not as Run) or closed: the `on search_opened` / `on search_closed` blocks, once
+/// per change. They learn nothing else: not the typed text, not what was opened.
+pub fn search_card(open: bool) {
+    let was = rt(|r| std::mem::replace(&mut r.search_open, open));
+    if let Some(name) = search_change(was, open) {
+        event(name, |sc, f| fire(sc, f, ()));
+    }
+}
+
 /// The search card's rows from the mods' `search` blocks (called on the card's worker thread).
 pub fn search_rows(q: &str, all: &Scripts) -> Vec<String> {
     let mut v = vec![];
@@ -39,7 +52,7 @@ pub fn search_rows(q: &str, all: &Scripts) -> Vec<String> {
             if let Ok(d) = sc.call(f, (q.to_string(),)) {
                 for (title, sub, act) in Script::rows(d) {
                     let act = act.strip_prefix("open:").map_or(act.clone(), |u| format!("sopen:{u}"));
-                    let sub = if sub.is_empty() { tf!("Мод {}", "Mod {}", ja: "MOD {}", pt: "Mod {}", zh: "模组 {}", tw: "模組 {}", uk: "Мод {}", sc.name) } else { sub };
+                    let sub = if sub.is_empty() { tf!("Мод {}", "Mod {}", ja: "MOD {}", pt: "Mod {}", zh: "模组 {}", es: "Mod {}", tw: "模組 {}", uk: "Мод {}", sc.name) } else { sub };
                     v.push(quick::row(&title, &sub, "\u{EA86}", &act));
                 }
             }

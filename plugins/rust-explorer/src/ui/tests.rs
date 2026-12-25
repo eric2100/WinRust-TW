@@ -35,6 +35,7 @@ mod rename_tests {
         assert_eq!(stem_utf16_len("README", false), 6);
         assert_eq!(stem_utf16_len("v0.8.3", true), 6);
         assert_eq!(stem_utf16_len("新建文档.txt", false), 4);
+        assert_eq!(stem_utf16_len(r"C:\v1.0\report.pdf", false), 6); // a search hit
     }
 
     #[test]
@@ -51,6 +52,15 @@ mod rename_tests {
 #[cfg(test)]
 mod column_tests {
     use super::*;
+
+    #[test]
+    fn a_folder_is_not_inside_one_whose_name_it_starts_with() {
+        for (dir, root) in [(r"c:\work", r"c:\work"), (r"c:\work\a", r"c:\work"), (r"c:\work", r"c:\"), (RECENT, RECENT)] {
+            assert!(is_inside(dir, root), "{dir} / {root}");
+        }
+        assert!(!is_inside(r"c:\work2", r"c:\work"));
+        assert!(!is_inside(r"c:\", r"c:\work"));
+    }
 
     #[test]
     fn detail_columns_fit_their_content_and_name_takes_the_rest() {
@@ -164,7 +174,8 @@ mod heading_tests {
             let list = CreateWindowExW(0, w("SysListView32").as_ptr(), ptr::null(), WS_CHILD | WS_VISIBLE | LVS_ICON, 0, 0, 800, 500, h, ptr::null_mut(), inst, ptr::null());
             let gl = ImageList_Create(thumb(), thumb(), ILC_COLOR32, 4, 4);
             SendMessageW(list, LVM_SETIMAGELIST, LVSIL_NORMAL as usize, gl as isize);
-            ST.with_borrow_mut(|st| st.rows = (0..400).map(|i| crate::Row { name: format!("f{i}"), dir: false, size: 0, time: 0, icon: -1, thumb: -2, hdr: false, grp: (i / 200) as i8 }).collect());
+            ST.with_borrow_mut(|st| st.groups = vec!["Today".into(), "Yesterday".into()]);
+            ST.with_borrow_mut(|st| st.rows = (0..400).map(|i| crate::Row { name: format!("f{i}"), dir: false, size: 0, time: 0, icon: -1, thumb: -2, hdr: false, grp: i / 200 }).collect());
             let paint = || {
                 let screen = GetDC(ptr::null_mut());
                 let dc = CreateCompatibleDC(screen);
@@ -201,7 +212,7 @@ mod heading_tests {
             assert_eq!(origin(), 0);
             DestroyWindow(h);
             ImageList_Destroy(gl);
-            ST.with_borrow_mut(|st| st.rows.clear());
+            ST.with_borrow_mut(|st| { st.rows.clear(); st.groups.clear(); });
         }
     }
 

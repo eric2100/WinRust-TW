@@ -1,5 +1,5 @@
 use super::*;
-use super::layouts::{Choice, choices};
+use super::layouts::{Choice, choices, keyboard_tag, klid_of, lang_short_of, language_name};
 use super::worker::{focused_window};
 
 const MENU_PICK_TIMER: usize = 11;
@@ -87,54 +87,8 @@ unsafe extern "system" fn menu_pick_tick(bar: HWND, _: u32, _: usize, _: u32) {
     refresh_lang();
 }
 
-/// The input language picker above the language button.
-pub(crate) unsafe fn lang_menu(bar: HWND) {
-    picker(tip_cx(&bar_layout(bar), LANG), bar);
-}
-
-/// The window in front is one of the bar's own (Start, a flyout).
-pub(crate) unsafe fn own_foreground() -> bool {
-    let mut pid = 0u32;
-    GetWindowThreadProcessId(GetForegroundWindow(), &mut pid);
-    pid == std::process::id()
-}
-
-/// The next layout (or the previous one with `back`, Win+Shift+Space) for the app in front.
-pub(crate) unsafe fn next_lang(bar: HWND, back: bool) {
-    let own = own_foreground(); // our Start in front: switch this thread (app_window() is the app behind it)
-    let (l, cur) = choices(own);
-    if l.len() < 2 {
-        return; // one layout: nothing to switch to
-    }
-    let i = l.iter().position(|&k| k == cur);
-    let n = l.len();
-    let (next, tip) = l[match (i, back) { (Some(i), false) => (i + 1) % n, (Some(i), true) => (i + n - 1) % n, (None, _) => 0 }];
-    if let Some(tip) = tip {
-        KillTimer(bar, 7);
-        tip.activate();
-        if !own && next != cur.0 { set_lang(bar, next); }
-        refresh_lang();
-    } else if own {
-        ActivateKeyboardLayout(next, 0);
-        refresh_lang();
-    } else {
-        set_lang(bar, next);
-    }
-}
-
-use super::layouts::{keyboard_tag, klid_of, lang_short_of};
-fn language_name(lang: u16) -> String {
-    let listed = winrust_common::reg::get_multi(r"HKCU\Control Panel\International\User Profile", "Languages");
-    let tag = listed.into_iter().map(|t| wide(&t)).find(|t| unsafe { LocaleNameToLCID(t.as_ptr(), 0) } as u16 == lang);
-    let mut b = [0u16; 128];
-    let n = unsafe {
-        match tag {
-            Some(t) => GetLocaleInfoEx(t.as_ptr(), 2, b.as_mut_ptr(), 128), // LOCALE_SLOCALIZEDDISPLAYNAME
-            None => GetLocaleInfoW(lang.into(), 2, b.as_mut_ptr(), 128),
-        }
-    };
-    String::from_utf16_lossy(&b[..n.max(1) as usize - 1])
-}
+/// The picker's row of an input method, told the way Windows' own switcher does: the language, under it the keyboard or the
+/// IME; at the left the IME's icon or the language's tag, with the keyboard's when the language has several.
 unsafe fn picker_row((layout, tip): Choice, several: bool) -> fly::MItem {
     let bits = layout as usize as u32;
     let lang = bits as u16;
@@ -150,6 +104,7 @@ unsafe fn picker_row((layout, tip): Choice, several: bool) -> fly::MItem {
     let which = if several { klid_of(bits).and_then(|k| keyboard_tag(&k)).unwrap_or_default() } else { String::new() };
     row.two_lines(sub, null_mut(), (short, which))
 }
+
 /// The open picker: its window, the input methods of its rows, and the bar's own one its mark last followed.
 struct Picker {
     window: HWND,
@@ -186,7 +141,18 @@ pub(super) unsafe fn follow_in_picker() {
 }
 
 /// The input language picker above the language button.
-pub(crate) unsafe fn picker(cx: i32, bar: HWND) {
+pub(crate) unsafe fn lang_menu(bar: HWND) {
+    picker(tip_cx(&bar_layout(bar), LANG), bar);
+}
+
+/// The picker on its own, for `topbar --preview lang`.
+pub(crate) unsafe fn preview_picker() {
+    let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED); // the IMEs' names and icons
+    picker(barmon::width() / 2, null_mut());
+}
+
+/// The picker centered on screen x `cx`.
+unsafe fn picker(cx: i32, bar: HWND) {
     let target = MenuTarget::capture();
     let (list, cur) = choices(false);
     let several = |k: HKL| list.iter().filter(|o| o.0 as u16 == k as u16).count() > 1;
@@ -202,4 +168,36 @@ pub(crate) unsafe fn picker(cx: i32, bar: HWND) {
         None => { let _ = Command::new("rundll32.exe").args(["shell32.dll,Control_RunDLL", "input.dll,,{C07337D3-DB2C-4D0B-9A93-B722A6C106E2}"]).spawn(); }
     });
     PICKER.set(fly::current_hwnd().map(|window| Picker { window, rows, seen }));
+}
+
+/// The window in front is one of the bar's own (Start, a flyout).
+pub(crate) unsafe fn own_foreground() -> bool {
+    let mut pid = 0u32;
+    GetWindowThreadProcessId(GetForegroundWindow(), &mut pid);
+    pid == std::process::id()
+}
+
+/// The next layout (or the previous one with `back`, Win+Shift+Space) for the app in front.
+pub(crate) unsafe fn next_lang(bar: HWND, back: bool) {
+    let own = own_foreground(); // our Start in front: switch this thread (app_window() is the app behind it)
+    let (l, cur) = choices(own);
+    if l.len() < 2 {
+        return; // one layout: nothing to switch to
+    }
+    let i = l.iter().position(|&k| k == cur);
+    let n = l.len();
+    let (next, tip) = l[match (i, back) { (Some(i), false) => (i + 1) % n, (Some(i), true) => (i + n - 1) % n, (None, _) => 0 }];
+    if let Some(tip) = tip {
+        KillTimer(bar, 7);
+        if !own && next != cur.0 {
+            set_lang(bar, next); // activating the service alone leaves the layout of another program as it was
+        }
+        tip.activate();
+        refresh_lang();
+    } else if own {
+        ActivateKeyboardLayout(next, 0);
+        refresh_lang();
+    } else {
+        set_lang(bar, next);
+    }
 }

@@ -13,29 +13,36 @@ pub(super) unsafe fn panel(hwnd: HWND, kind: fly::Kind) {
     fly::move_to_bar(kind, hwnd, at_top());
 }
 
-unsafe fn press_button(hwnd: HWND, i: i32, msg: u32, wp: WPARAM) {
+/// The windows button `i` stands for on this bar.
+unsafe fn wins_here(hwnd: HWND, i: i32) -> Vec<HWND> {
+    let mut wins = BTNS.with_borrow(|b| b.get(i as usize).map(|b| b.wins.clone())).unwrap_or_default();
+    if crate::opt(crate::Opt::OwnMonitor) != 0 {
+        wins.retain(|&w| MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST) == MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST));
+    }
+    wins
+}
+
+pub(super) unsafe fn press_button(hwnd: HWND, i: i32, msg: u32, wp: WPARAM) {
     let press = TogglePress::begin(hwnd, i);
     match i {
         CLOCK if msg == WM_LBUTTONDOWN && open_almanac() => (),
         CLOCK if msg == WM_LBUTTONDOWN => panel(hwnd, fly::Kind::Cal),
         CHEV if msg == WM_LBUTTONDOWN => choose(hwnd),
-        0 if msg == WM_LBUTTONDOWN => panel(hwnd, fly::Kind::Start),
+        0 if msg == WM_LBUTTONDOWN => if !crate::start_program::open_chosen() { panel(hwnd, fly::Kind::Start) },
         1.. => {
-            if (shift_click(msg, wp) || (msg == WM_MBUTTONDOWN && crate::opt(crate::Opt::MidNew) != 0)) && let Some(button) = button_key(i) {
+            if msg == WM_MBUTTONDOWN && crate::opt(crate::Opt::MidNew) == 2 { return; }
+            if (shift_click(msg, wp) || (msg == WM_MBUTTONDOWN && crate::opt(crate::Opt::MidNew) == 1)) && let Some(button) = button_key(i) {
                 launch_instance(button);
                 return;
             }
-            let mut wins = BTNS.with_borrow(|b| b.get(i as usize).map(|b| b.wins.clone())).unwrap_or_default();
-            if crate::opt(crate::Opt::OwnMonitor) != 0 {
-                wins.retain(|&w| MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST) == MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST));
-            }
+            let wins = wins_here(hwnd, i);
             match msg {
                 // several windows: honor GroupClick if set, otherwise cycle (the list menu belongs to the primary bar)
                 WM_LBUTTONDOWN if wins.len() > 1 => {
                     if !crate::click_group(&wins) {
-                        let at = wins.iter().position(|&w| w == GetForegroundWindow());
-                        let w = wins[at.map_or(0, |a| (a + 1) % wins.len())];
-                        bring(w);
+                        if let Some(w) = crate::buttons::next_in_group(&wins, GetForegroundWindow()) {
+                            bring(w);
+                        }
                     }
                 }
                 // idle here but maybe open elsewhere: launch, and never touch that monitor's windows
@@ -123,7 +130,24 @@ pub(super) unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
             }
         }
         WM_ERASEBKGND => return 1,
+        WM_TIMER if wp == dock::FOLLOW_TIMER => dock::follow(hwnd),
+        WM_TIMER if wp == dock::FRAME_TIMER => {
+            KillTimer(hwnd, wp);
+            InvalidateRect(hwnd, null(), 0);
+        }
+        WM_TIMER if wp == dock::EDGE_TIMER => update(BAR.load(Relaxed) as HWND),
+        WM_TIMER if wp == dock::WALL_TIMER => dock::refresh(hwnd),
+        WM_SETTINGCHANGE if wp == 0x14 && crate::mac_dock() => _ = SetTimer(hwnd, dock::WALL_TIMER, 700, None), // the wallpaper, once it is on screen
+        WM_DISPLAYCHANGE if crate::mac_dock() => dock::refresh(hwnd),
+        WM_MOUSEWHEEL if crate::mac_dock() => dock_mouse::wheel(hwnd, (wp >> 16) as i16 > 0),
+        WM_LBUTTONUP if crate::mac_dock() => dock_mouse::release_at(hwnd, x),
+        WM_LBUTTONDOWN | WM_MBUTTONDOWN if crate::mac_dock() => dock_mouse::press_at(hwnd, x, msg, wp),
+        WM_RBUTTONDOWN if crate::mac_dock() => dock_mouse::right_click(hwnd, x),
+        WM_RBUTTONUP if crate::mac_dock() => {}
         WM_MOUSEMOVE => {
+            if crate::dim::amount(hwnd) > 0 {
+                crate::dim::wake(BAR.load(Relaxed) as HWND);
+            }
             let mut tme = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
             TrackMouseEvent(&mut tme);
             let now = (hwnd, over());
@@ -165,6 +189,12 @@ pub(super) unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
             let h = over();
             press_button(hwnd, h, msg, wp);
             InvalidateRect(hwnd, null(), 0);
+        }
+        WM_MOUSEWHEEL if crate::opt(crate::Opt::WheelWindow) != 0 => {
+            let h = if HOT.get().0 == hwnd { HOT.get().1 } else { NONE };
+            let wins = if h > 0 { wins_here(hwnd, h) } else { Vec::new() };
+            let steps = crate::bar_input::wheel_notches(if wins.is_empty() { NONE } else { h }, wp);
+            crate::wheel_window(&wins, steps);
         }
         WM_RBUTTONDOWN => {
             TogglePress::cancel();

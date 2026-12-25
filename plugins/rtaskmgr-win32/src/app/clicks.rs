@@ -60,7 +60,7 @@ impl App {
                         let key = r.key.clone();
                         let now = Instant::now();
                         if let Some((t, k)) = &ui.last_click {
-                            if *k == key && now.duration_since(*t) < Duration::from_millis(450) {
+                            if r.expandable && *k == key && now.duration_since(*t) < Duration::from_millis(450) {
                                 dbl = Some(key.clone());
                             }
                         }
@@ -152,10 +152,7 @@ impl App {
                     self.invalidate();
                 }
                 let items = self.perf_menu();
-                let (px, py) = self.to_screen(hwnd, x, y);
-                if let Some(a) = self.show_menu(hwnd, &items, px, py) {
-                    self.do_act(a);
-                }
+                self.popup(hwnd, &items, x, y);
             }
             return;
         }
@@ -168,10 +165,7 @@ impl App {
             }
             self.invalidate();
             let items = self.row_menu();
-            let (px, py) = self.to_screen(hwnd, x, y);
-            if let Some(a) = self.show_menu(hwnd, &items, px, py) {
-                self.do_act(a);
-            }
+            self.popup(hwnd, &items, x, y);
         }
     }
 
@@ -186,6 +180,7 @@ impl App {
         match b {
             Btn::RunTask => self.do_act(Act::RunTask),
             Btn::EndTask => self.do_act(Act::EndTask),
+            Btn::Restart => self.do_act(Act::Restart),
             Btn::Efficiency => self.do_act(Act::Efficiency),
             Btn::SvcStart => self.do_act(Act::SvcStart),
             Btn::SvcStop => self.do_act(Act::SvcStop),
@@ -198,10 +193,7 @@ impl App {
                 let items = self.more_menu();
                 let r = self.ui.borrow().lay.as_ref().and_then(|l| l.buttons.iter().find(|x| x.1 == Btn::More).map(|x| x.0));
                 if let Some(r) = r {
-                    let (x, y) = self.to_screen(hwnd, r.r - 220, r.b + 2);
-                    if let Some(a) = self.show_menu(hwnd, &items, x, y) {
-                        self.do_act(a);
-                    }
+                    self.popup(hwnd, &items, r.r - 220, r.b + 2);
                 }
             }
         }

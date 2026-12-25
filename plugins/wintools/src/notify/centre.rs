@@ -1,4 +1,4 @@
-use super::history::{Entry, entries, history, now, open_target, quiet, quiet_flag, yesterday};
+use super::history::{Entry, entries, history, now, open_target, yesterday};
 use crate::{
     anim,
     draw::{self, Font},
@@ -7,7 +7,7 @@ use crate::{
 use std::cell::{Cell, RefCell};
 use std::ptr::null;
 use windows_sys::Win32::Graphics::Gdi::*;
-use winrust_common::{style::pal, t};
+use winrust_common::{quiet, style::pal, t};
 
 pub(super) const HEAD: i32 = 116;
 pub(super) const LIST_ID: usize = 1;
@@ -16,7 +16,7 @@ thread_local! {
     pub(super) static LIST: Cell<isize> = const { Cell::new(0) };
     pub(super) static ENTRIES: RefCell<Vec<Entry>> = const { RefCell::new(Vec::new()) };
     pub(super) static HOT: Cell<u8> = const { Cell::new(0) }; // 1 the switch, 2 clear
-    pub(super) static KNOB: Cell<f32> = const { Cell::new(0.0) }; // 0 off .. 1 on, moving towards quiet()
+    pub(super) static KNOB: Cell<f32> = const { Cell::new(0.0) }; // 0 off .. 1 on, moving towards quiet::on()
 }
 
 /// (switch with its label, the switch itself, clear button).
@@ -36,8 +36,8 @@ pub(super) fn paint_centre(h: HWND, dc: HDC, r: RECT) {
     draw::fill(dc, &r, p.bg);
     let title = Font::new("Segoe UI", 18, 600);
     let ui = Font::new("Segoe UI", 10, 400);
-    draw::text(dc, t!("Уведомления", "Notifications", tw: "通知", uk: "Сповіщення"), RECT { left: px(24), top: px(14), right: r.right - px(24), bottom: px(62) }, p.text, &title, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-    draw::text(dc, t!("Не беспокоить", "Do not disturb", tw: "勿擾模式", uk: "Не турбувати"), RECT { left: px(24), right: pill.left - px(10), ..area }, p.text, &ui, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    draw::text(dc, t!("Уведомления", "Notifications", tw: "通知", uk: "Сповіщення", es: "Notificaciones"), RECT { left: px(24), top: px(14), right: r.right - px(24), bottom: px(62) }, p.text, &title, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    draw::text(dc, t!("Не беспокоить", "Do not disturb", tw: "勿擾模式", uk: "Не турбувати", es: "No molestar"), RECT { left: px(24), right: pill.left - px(10), ..area }, p.text, &ui, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     let k = KNOB.get();
     let mix = anim::mix;
     let tall = pill.bottom - pill.top;
@@ -49,12 +49,12 @@ pub(super) fn paint_centre(h: HWND, dc: HDC, r: RECT) {
     if HOT.get() == 2 {
         draw::round(dc, &clear, px(12), p.hover, None);
     }
-    draw::text(dc, t!("Очистить всё", "Clear all", tw: "全部清除", uk: "Очистити все"), clear, p.text, &ui, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    draw::text(dc, t!("Очистить всё", "Clear all", tw: "全部清除", uk: "Очистити все", es: "Borrar todo"), clear, p.text, &ui, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     if ENTRIES.with_borrow(Vec::is_empty) {
         let mid = (px(HEAD) + r.bottom) / 2;
         draw::glyph(dc, "\u{EA8F}", RECT { top: mid - px(90), bottom: mid - px(20), ..r }, mix(p.dim, p.bg, 0.3), 32);
-        draw::text(dc, t!("Уведомлений нет", "No notifications", tw: "沒有通知", uk: "Сповіщень немає"), RECT { top: mid - px(10), bottom: mid + px(18), ..r }, p.text, &Font::new("Segoe UI", 13, 600), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        let sub = t!("Здесь появятся уведомления WinRust", "WinRust notifications will appear here", tw: "WinRust 通知將會顯示在這裡", uk: "Тут з'являться сповіщення WinRust");
+        draw::text(dc, t!("Уведомлений нет", "No notifications", tw: "沒有通知", uk: "Сповіщень немає", es: "Sin notificaciones"), RECT { top: mid - px(10), bottom: mid + px(18), ..r }, p.text, &Font::new("Segoe UI", 13, 600), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        let sub = t!("Здесь появятся уведомления WinRust", "WinRust notifications will appear here", tw: "WinRust 通知將會顯示在這裡", uk: "Тут з'являться сповіщення WinRust", es: "Las notificaciones de WinRust aparecerán aquí");
         draw::text(dc, sub, RECT { top: mid + px(20), bottom: mid + px(44), ..r }, p.dim, &ui, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
 }
@@ -109,20 +109,16 @@ pub(super) fn load(h: HWND) {
 }
 
 pub(super) fn toggle_quiet(h: HWND) {
-    if let Some(p) = quiet_flag() {
-        if quiet() {
-            let _ = std::fs::remove_file(p);
-        } else {
-            let _ = p.parent().map(std::fs::create_dir_all);
-            let _ = std::fs::write(p, b"");
-        }
-    }
+    quiet::set(!quiet::on());
     unsafe { SetTimer(h, 3, 15, None) };
 }
 
 pub(super) fn knob_step(h: HWND) {
-    let target = if quiet() { 1.0 } else { 0.0 };
-    let step = if anim::enabled() { 15.0 / 160.0 } else { 1.0 };
+    let target = if quiet::on() { 1.0 } else { 0.0 };
+    // by elapsed time: the whole way in 160 ms (a first frame counts as 15)
+    thread_local!(static LAST: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) });
+    let ms = LAST.replace(Some(std::time::Instant::now())).map_or(15.0, |t| t.elapsed().as_secs_f32() * 1000.0);
+    let step = if anim::enabled() { (if ms > 50.0 { 15.0 } else { ms }) / 160.0 } else { 1.0 };
     let k = KNOB.get();
     let k = if target > k { (k + step).min(target) } else { (k - step).max(target) };
     KNOB.set(k);
@@ -131,6 +127,8 @@ pub(super) fn knob_step(h: HWND) {
         InvalidateRect(h, &area, 0);
         if k == target {
             KillTimer(h, 3);
+        } else {
+            winrust_common::frames::next(h, 3);
         }
     }
 }
@@ -140,7 +138,7 @@ pub(super) unsafe extern "system" fn centre_proc(h: HWND, msg: u32, wp: WPARAM, 
         WM_CREATE => {
             let style = WS_VSCROLL | (LBS_OWNERDRAWVARIABLE | LBS_NOINTEGRALHEIGHT | LBS_NOTIFY) as u32;
             LIST.set(ctl(h, "LISTBOX", "", style, 0, LIST_ID) as isize);
-            KNOB.set(if quiet() { 1.0 } else { 0.0 });
+            KNOB.set(if quiet::on() { 1.0 } else { 0.0 });
             load(h);
         }
         WM_SIZE => {
@@ -180,7 +178,7 @@ pub(super) unsafe extern "system" fn centre_proc(h: HWND, msg: u32, wp: WPARAM, 
         }
         WM_LBUTTONUP => match HOT.get() {
             1 => toggle_quiet(h),
-            2 if !ENTRIES.with_borrow(Vec::is_empty) && confirm(h, t!("Удалить все уведомления?", "Delete all notifications?", tw: "要刪除所有通知嗎？", uk: "Видалити всі сповіщення?")) => {
+            2 if !ENTRIES.with_borrow(Vec::is_empty) && confirm(h, t!("Удалить все уведомления?", "Delete all notifications?", tw: "要刪除所有通知嗎？", uk: "Видалити всі сповіщення?", es: "¿Eliminar todas las notificaciones?")) => {
                 if let Some(p) = history() {
                     let _ = std::fs::remove_file(p);
                 }

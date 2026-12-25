@@ -40,7 +40,7 @@ pub(crate) fn manual_check(confirm: impl FnOnce(&str) -> bool) -> Result<String,
     let available = matches!(result, Ok(Some(_)));
     let applied = engine::manual_update(result, confirm, |v| autoupdate(Some(v)))?;
     Ok(applied.unwrap_or_else(|| if available {
-        t!("Обновление отменено", "Update canceled", tw: "已取消更新", uk: "Оновлення скасовано").into()
+        t!("Обновление отменено", "Update canceled", tw: "已取消更新", uk: "Оновлення скасовано", es: "Actualización cancelada").into()
     } else { String::new() }))
 }
 
@@ -60,9 +60,10 @@ pub(super) fn check(work: &Path, approved: Option<&str>) -> Result<String, Strin
     check_release(&cfg, &CurlTransport, &targets, &put)
 }
 
-/// Keep an uninstallable copy even when the scheduled updater is disabled.
+/// After install / uninstall: the task and the installer copy exist exactly while at least one plugin is installed. An
+/// antivirus can take the search's exe; its uninstall still needs the journal in home() to give Windows Search back.
 pub(crate) fn updater_sync() {
-    if PLUGINS.iter().any(|p| (p.installed)()) {
+    if PLUGINS.iter().any(|p| (p.installed)()) || leftovers("rust-search") {
         soft(t!("автообновление не включено", "automatic updates were not enabled", ja: "自動更新は有効になりませんでした", pt: "as atualizações automáticas não foram ativadas", zh: "未启用自动更新", es: "no se activaron las actualizaciones automáticas", de: "automatische Updates wurden nicht aktiviert", fr: "les mises à jour automatiques n’étaient pas activées", tr: "otomatik güncellemeler etkinleştirilmedi", tw: "未啟用自動更新", uk: "автооновлення не ввімкнено"), enable());
     } else {
         let _ = crate::task::stop(TASK); // fails when the watcher is not running; what matters is that home() goes below
@@ -104,15 +105,15 @@ pub(crate) fn set_autoupdate(on: bool) -> Result<String, String> {
     save_update_choice(on)?;
     if on {
         enable()?;
-        let msg = t!("автообновление включено", "automatic updates enabled", ja: "自動更新を有効にしました", pt: "atualizações automáticas ativadas", zh: "已启用自动更新", tw: "已啟用自動更新", uk: "автооновлення ввімкнено").to_string();
+        let msg = t!("автообновление включено", "automatic updates enabled", ja: "自動更新を有効にしました", pt: "atualizações automáticas ativadas", zh: "已启用自动更新", es: "actualizaciones automáticas activadas", tw: "已啟用自動更新", uk: "автооновлення ввімкнено").to_string();
         log(&format!("autoupdate: {msg}"));
         Ok(msg)
     } else {
         if let Err(e) = crate::task::set_enabled(TASK, false) {
             log(&format!("autoupdate: disable task: {e}"));
-            return Err(tf!("Проверка отключена, но задача не отключена: {e}", "Checks disabled, but could not disable the task: {e}", tw: "已關閉自動更新，但無法停用排程工作：{e}", uk: "Перевірку вимкнено, але завдання не вимкнено: {e}"));
+            return Err(tf!("Проверка отключена, но задача не отключена: {e}", "Checks disabled, but could not disable the task: {e}", tw: "已關閉自動更新，但無法停用排程工作：{e}", uk: "Перевірку вимкнено, але завдання не вимкнено: {e}", es: "Comprobaciones desactivadas, pero no se pudo desactivar la tarea: {e}"));
         }
-        let msg = t!("автообновление отключено", "automatic updates disabled", ja: "自動更新を無効にしました", pt: "atualizações automáticas desativadas", zh: "已禁用自动更新", tw: "已停用自動更新", uk: "автооновлення вимкнено").to_string();
+        let msg = t!("автообновление отключено", "automatic updates disabled", ja: "自動更新を無効にしました", pt: "atualizações automáticas desativadas", zh: "已禁用自动更新", es: "actualizaciones automáticas desactivadas", tw: "已停用自動更新", uk: "автооновлення вимкнено").to_string();
         log(&format!("autoupdate: {msg}"));
         Ok(msg)
     }
@@ -163,8 +164,8 @@ pub(super) fn register_watch_task() -> Result<(), String> {
     } else {
         self_exe()
     };
-    // SYSTEM: writes Program Files without asking. Starts silently at boot and runs the network-aware hourly loop (no tray icon).
-    crate::task::Task { name: TASK, exe: &watch_exe, args: "autoupdate watch", user: None, highest: true, when: crate::task::When::BootWatch }.register()
+    // SYSTEM: writes Program Files without asking. The minute differs from PC to PC, so they do not all ask GitHub at once.
+    crate::task::Task { name: TASK, exe: &watch_exe, args: "autoupdate watch", user: None, highest: true, when: crate::task::When::Hourly(now_secs() / 60 % 60) }.register()
 }
 
 pub(super) fn enable() -> Result<(), String> {
