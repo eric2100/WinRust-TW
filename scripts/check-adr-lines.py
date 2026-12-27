@@ -24,7 +24,6 @@ TABLES = {
 # Files already over the ceiling when the check was added: the count they had then. They may shrink, not grow.
 # Remove an entry once the file is at or below LIMIT.
 GRANDFATHERED = {
-    'plugins/rust-explorer/src/main.rs': 317,
     'plugins/rust-explorer/src/navigate/tabs.rs': 322,
     'plugins/rust-explorer/src/shellwin.rs': 306,
     'plugins/rust-explorer/src/ui/marquee.rs': 336,

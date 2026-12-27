@@ -3,6 +3,9 @@
 
 use super::*;
 
+mod spacing;
+pub(crate) use spacing::*;
+
 pub(super) static OPT_VALS: std::sync::OnceLock<[std::sync::atomic::AtomicU32; OPTS.len()]> = std::sync::OnceLock::new();
 
 pub(super) fn appdata_file(name: &str) -> PathBuf {
@@ -89,24 +92,6 @@ fn start_recent_layout_preserves_the_legacy_flag() {
     assert_eq!(StartRecentLayout::from_opt(2), Horizontal);
     assert_eq!(StartRecentLayout::from_opt(3), Off);
     assert_eq!([Off as u32, Vertical as u32, Horizontal as u32], [0, 1, 2]);
-}
-
-/// The air on each side of an app icon, in logical px, by the Spacing option: normal, tight, tighter, wide, very wide.
-/// The settings list shows them narrowest first.
-pub(crate) const SPACING_AIR: [i32; 5] = [8, 4, 6, 11, 14];
-
-fn spacing_air() -> i32 {
-    SPACING_AIR.get(opt(Opt::Spacing) as usize).copied().unwrap_or(SPACING_AIR[0])
-}
-
-/// How much wider (or narrower) than normal an icon-only app button is, in logical px: both sides' air.
-pub(crate) fn spacing_delta() -> i32 {
-    2 * (spacing_air() - SPACING_AIR[0])
-}
-
-/// The air on each side of an app icon, scaled: what `fit::compact_width` adds to the icon.
-pub(crate) fn icon_air() -> i32 {
-    sc(spacing_air())
 }
 
 /// PrtSc and the island's Screenshot button share this choice. 1 selects an area, 2 captures the whole screen;
