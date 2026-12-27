@@ -111,6 +111,7 @@ use {MOD_ALT as A, MOD_CONTROL as C, MOD_SHIFT as S, MOD_WIN as W};
 actions! {
     SearchOpen, "search.open", Search, true, (A, 0x20), ("Открыть поиск", "Open search", "検索を開く", "Abrir pesquisa", "打开文件搜索", "開啟檔案搜尋", "Відкрити пошук", "Abrir búsqueda");
     SearchWinS, "search.win_s", Search, true, (W, 0x53), ("Поиск (второй вариант)", "Open search (alternative)", "検索を開く（予備）", "Abrir pesquisa (alternativa)", "打开搜索（备用）", "開啟搜尋（備用）", "Відкрити пошук (запасний)", "Abrir búsqueda (alternativa)");
+    SearchScope, "search.scope", Search, false, (0, 0x7B), ("Область поиска", "Search scope", "検索範囲", "Escopo da pesquisa", "搜索范围", "搜尋範圍", "Область пошуку", "Ámbito de búsqueda");
     SearchRun, "search.run", Search, true, (W, 0x52), ("Окно «Выполнить»", "Open Run", "「ファイル名を指定して実行」を開く", "Abrir Executar", "打开运行框", "開啟「執行」視窗", "Вікно «Виконати»", "Abrir Ejecutar");
     SearchCopyPath, "search.copy_path", Search, false, (C | S, 0x43), ("Копировать путь", "Copy path", "パスをコピー", "Copiar caminho", "复制路径", "複製路徑", "Копіювати шлях", "Copiar ruta");
     ShellOpenFiles, "shell.open_files", Topbar, true, (W, 0x45), ("Открыть файловый менеджер", "Open the file manager", "ファイルマネージャーを開く", "Abrir gerenciador de arquivos", "打开文件管理器", "開啟檔案管理員", "Відкрити файловий менеджер", "Abrir el administrador de archivos");
@@ -145,6 +146,7 @@ actions! {
     ExplorerReopenTab, "explorer.reopen_tab", Explorer, false, (C | S, 0x54), ("Открыть закрытую вкладку", "Reopen closed tab", "閉じたタブを開く", "Reabrir aba fechada", "重新打开关闭的标签页", "重新開啟關閉的分頁", "Відкрити закриту вкладку", "Reabrir pestaña cerrada");
     ExplorerNextTab, "explorer.next_tab", Explorer, false, (C, 0x09), ("Следующая вкладка", "Next tab", "次のタブ", "Próxima aba", "下一个标签页", "下一個分頁", "Наступна вкладка", "Pestaña siguiente");
     ExplorerNewFolder, "explorer.new_folder", Explorer, false, (C | S, 0x4E), ("Новая папка", "New folder", "新しいフォルダー", "Nova pasta", "新建文件夹", "新增資料夾", "Нова тека", "Nueva carpeta");
+    ExplorerScope, "explorer.scope", Explorer, false, (0, 0x7B), ("Область поиска", "Search scope", "検索範囲", "Escopo da pesquisa", "搜索范围", "搜尋範圍", "Область пошуку", "Ámbito de búsqueda");
     ExplorerSearch, "explorer.search", Explorer, false, (C, 0x46), ("Поиск в папке", "Search", "検索", "Pesquisar", "搜索", "搜尋", "Пошук у теці", "Buscar");
     ExplorerAddress, "explorer.address", Explorer, false, (C, 0x4C), ("Адресная строка", "Address bar", "アドレスバー", "Barra de endereços", "地址栏", "位址列", "Адресний рядок", "Barra de direcciones");
     ExplorerToggleHidden, "explorer.toggle_hidden", Explorer, false, (C, 0x48), ("Скрытые файлы", "Hidden files", "隠しファイル", "Arquivos ocultos", "显示/隐藏隐藏文件", "顯示/隱藏隱藏檔案", "Приховані файли", "Archivos ocultos");

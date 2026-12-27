@@ -1,17 +1,5 @@
 use super::*;
 
-/// Asks the rust-search service of drive `d` (see plugins/rust-search): terms in, one path per line out.
-/// None = no service for that drive or no access (its pipe is admin-only unless started with --allow).
-pub(crate) fn ask(d: char, q: &str) -> Option<String> {
-    use std::{fs::OpenOptions, io::{Read, Write}};
-    let mut p = OpenOptions::new().read(true).write(true).open(format!(r"\\.\pipe\rs-search-{d}")).ok()?;
-    p.write_all(q.as_bytes()).ok()?;
-    let (mut out, mut chunk) = (Vec::new(), [0u8; 1 << 16]);
-    // the server ends its reply by hanging up, which surfaces as a read error: treat any error as EOF
-    while let Ok(n @ 1..) = p.read(&mut chunk) { out.extend_from_slice(&chunk[..n]); }
-    Some(String::from_utf8_lossy(&out).into_owned())
-}
-
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum SearchScope {
     Folder,
@@ -102,27 +90,16 @@ pub(super) fn in_recycle_bin(path: &str) -> bool {
     path.split(['\\', '/']).any(|c| c.eq_ignore_ascii_case("$Recycle.Bin"))
 }
 
+/// An empty reply still means an index was available. Only an absent service allows a local scan.
 pub(super) fn query_pipes(drives: impl IntoIterator<Item = char>, q: &str) -> (Vec<Row>, String, bool) {
-    let mut rows = vec![];
-    let mut more = String::new();
-    let mut indexed = false;
-    // Ask the service to drop the Recycle Bin itself (one exclusion line after the query, common/src/search.rs `request`),
-    // so deleted files cannot fill its 100-row cut. A service from before exclusions returns nothing for such a request:
-    // ask the plain query then and filter here.
-    let request = format!("{q}\n\\$Recycle.Bin");
-    for d in drives {
-        let reply = match ask(d, &request) {
-            Some(r) if !r.trim().is_empty() => r,
-            Some(_) => match ask(d, q) { Some(r) => r, None => continue },
-            None => continue,
-        };
-        indexed = true;
-        for line in reply.lines() {
-            if line.starts_with("... ") { more = format!(", {}", line.trim_start_matches("... ")); continue; }
-            if in_recycle_bin(line) { continue; }
-            let m = fs::metadata(line).ok();
-            rows.push(row(line.to_string(), m.as_ref()));
-        }
-    }
-    (rows, more, indexed)
+    let drives: Vec<_> = drives.into_iter().collect();
+    let Some((paths, extra)) = winrust_common::search::search_drives(q, &drives) else {
+        return (vec![], String::new(), false);
+    };
+    let rows = paths.into_iter().filter(|p| !in_recycle_bin(p)).map(|p| {
+        let m = fs::metadata(&p).ok();
+        row(p, m.as_ref())
+    }).collect();
+    let more = if extra.is_empty() { String::new() } else { format!(", {extra}") };
+    (rows, more, true)
 }

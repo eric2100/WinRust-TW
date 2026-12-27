@@ -16,7 +16,7 @@ pub(super) fn address_focus() {
 /// Updates the address box's search cue text and width for the active search scope.
 pub(super) fn update_search_hint() {
     let (edit, tab) = ST.with_borrow(|st| (st.edit, st.tab));
-    let hint = w(&search_hint(ui::search_scope(), &cur_dir()));
+    let hint = w(&format!("{}   ·   {}", search_hint(ui::search_scope(), &cur_dir()), winrust_common::search::scope_menu::key(winrust_common::shortcuts::Action::ExplorerScope)));
     unsafe { SendMessageW(edit, 0x1501, 1, hint.as_ptr() as isize) }; // EM_SETCUEBANNER, shown while focused too
     ui::place_edit(tab);
     unsafe { InvalidateRect(tab, ptr::null(), 0) };
@@ -86,6 +86,10 @@ pub(super) unsafe extern "system" fn label_proc(h: HWND, m: u32, wp: WPARAM, lp:
 /// Address bar subclass: Enter / Esc go to the main window, everything else is the normal edit control.
 pub(super) unsafe extern "system" fn edit_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
+        if ui::asking() && matches!(m, WM_KEYDOWN | WM_SYSKEYDOWN) && winrust_common::search::scope_menu::trigger(winrust_common::shortcuts::Action::ExplorerScope, wp, lp) {
+            winrust_common::search::scope_menu::show(h);
+            return 0;
+        }
         if matches!(wp, 13 | 27) && matches!(m, WM_KEYDOWN | WM_CHAR) {
             if m == WM_KEYDOWN { PostMessageW(GetAncestor(h, GA_ROOT), WM_GO, wp, 0); }
             return 0; // WM_CHAR swallowed so there is no beep

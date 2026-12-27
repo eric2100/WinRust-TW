@@ -183,6 +183,11 @@ pub fn sort_paths(paths: &mut [String], q: &str) {
     paths.sort_by_cached_key(|p| rank_key(p, &full_q, first));
 }
 
+mod drives;
+mod scope;
+pub use drives::drive_replies;
+pub use scope::search_drives;
+pub mod scope_menu;
 mod rules;
 pub use rules::{
     Exclude, exclude_file, excludes, hidden, is_pinned, parse_excludes, pin_first, pins, pins_file,
@@ -211,14 +216,11 @@ pub fn ask_excluding(d: char, q: &str, rules: &[Exclude]) -> Option<io::Result<S
 /// Result paths from every drive's service (the "... N more" line dropped), minus what the user excluded, pinned
 /// matches first. Empty when no service runs and nothing pinned matches.
 pub fn ask_all(q: &str) -> Vec<String> {
-    let rules = excludes();
-    let mut out: Vec<String> = drive_letters()
-        .into_iter()
-        .filter_map(|d| ask_excluding(d, q, &rules)?.ok())
-        .flat_map(|s| s.lines().filter(|l| !l.is_empty() && !l.starts_with("... ")).map(String::from).collect::<Vec<_>>())
-        .collect();
+    let rules = scope::indexed_rules(excludes());
+    let selected = scope::selection(&drive_letters(), &scope::settings(), &rules);
+    let mut out = scope::lookup(q, &selected, &rules).unwrap_or_default().0;
     sort_paths(&mut out, q);
-    pin_first(&mut out, q, &pins(), |p| Path::new(p).exists());
+    pin_first(&mut out, q, &pins(), |p| scope::allowed(p, &selected) && !hidden(&rules, p) && Path::new(p).exists());
     out
 }
 

@@ -108,6 +108,16 @@ pub(crate) unsafe fn apply_style(main: HWND) {
 
 pub(crate) unsafe fn handle_pointer(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
     let res = match m {
+        WM_LBUTTONDOWN if st(|s| {
+            let x = lp as i16 as f32 / s.scale;
+            let y = (lp >> 16) as i16 as f32 / s.scale - history_h(s) as f32;
+            !s.run && s.text.is_empty() && s.purge.is_none() && s.rename.is_none() && s.menu.is_none()
+                && x >= (W - 194) as f32 && (0.0..INPUT_H as f32).contains(&y)
+        }) => {
+            winrust_common::search::scope_menu::show(h);
+            text_changed(h);
+            0
+        }
         WM_LBUTTONDOWN => {
             editor::press(h, lp as i16 as i32, (lp >> 16) as i16 as i32, false);
             0
