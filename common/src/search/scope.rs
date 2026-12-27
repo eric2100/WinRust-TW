@@ -25,6 +25,15 @@ pub(super) fn settings() -> String {
     parse(&text)
 }
 
+fn scope_from(path: &std::path::Path) -> Option<String> {
+    crate::style::read_or_missing(path).ok().map(|text| parse(&text))
+}
+
+/// A missing scope means all drives. A read failure must not broaden a request for an index.
+pub fn index_scope() -> Option<String> {
+    scope_from(&exclude_file()?.with_file_name("search-scope.txt"))
+}
+
 pub(super) fn selection(drives: &[char], selected: &str, rules: &[Exclude]) -> String {
     drives.iter().copied()
         .filter(|d| (selected == "*" || selected.contains(*d)) && !rules.iter().any(|r| r.hides_drive(*d)))
@@ -76,6 +85,13 @@ fn merge(replies: Vec<String>, drives: &str) -> Option<(Vec<String>, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repair_scope_never_broadens_an_unreadable_selection() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        assert_eq!(scope_from(&dir.join("missing-search-scope.txt")).as_deref(), Some("*"));
+        assert_eq!(scope_from(dir), None);
+    }
 
     #[test]
     fn legacy_everything_is_native() {

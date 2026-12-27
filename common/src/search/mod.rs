@@ -186,7 +186,7 @@ pub fn sort_paths(paths: &mut [String], q: &str) {
 mod drives;
 mod scope;
 pub use drives::drive_replies;
-pub use scope::search_drives;
+pub use scope::{index_scope, search_drives};
 pub mod scope_menu;
 mod folder;
 mod rules;
