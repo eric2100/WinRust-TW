@@ -42,12 +42,19 @@ pub(super) fn click(x: i32, y: i32, cw: i32, ch: i32) -> Option<Act> {
         if a.page == SECURITY_PAGE && security::is_home() {
             return security::card_at(cw, a.dpi, a.scroll, x, y).map(Act::SecCard);
         }
+        if a.page == TOPBAR_PAGE && topbar_opts::is_home() {
+            return topbar_opts::card_at(cw, a.dpi, a.scroll, x, y).map(Act::TopbarCard);
+        }
         let rows = &a.pages.get(a.page)?.rows;
-        match rows.get(row_at_scrolled(a, cw, x, y)?)? {
+        let idx = row_at_scrolled(a, cw, x, y)?;
+        let row = match rows.get(idx)? {
+            Row::Hint(inner, _) => inner.as_ref(),
+            r => r,
+        };
+        match row {
             Row::Cycle(_, _, op) if listed(*op) => {
-                let i = row_at_scrolled(a, cw, x, y)?;
-                let ((left, right), top) = (col(cw, a.dpi), p(ROWS_TOP + ROW_H * i as i32) - p(a.scroll));
-                Some(Act::Pick(*op, i, RECT { left, top, right: right - p(12), bottom: top + p(ROW_H) - p(8) }))
+                let ((left, right), top) = (col(cw, a.dpi), p(ROWS_TOP + ROW_H * idx as i32) - p(a.scroll));
+                Some(Act::Pick(*op, idx, RECT { left, top, right: right - p(12), bottom: top + p(ROW_H) - p(8) }))
             }
             Row::Cycle(_, _, op) => Some(Act::Do(*op)),
             Row::Slider(_, src) => {
@@ -57,8 +64,18 @@ pub(super) fn click(x: i32, y: i32, cw: i32, ch: i32) -> Option<Act> {
             Row::Item(_, _, cmd) => Some(Act::Cmd(cmd.clone())),
             Row::Arrange(_) => Some(Act::Arr(x, y)),
             Row::Styles(k) => Some(Act::Gallery(x, *k)),
+            Row::Walls(line, half) => {
+                let (l, r) = col(cw, a.dpi);
+                let c = look::column(x, l, r, live::PER_LINE)?;
+                let v = line.get(c)?;
+                let bin = live::in_own(&v.path) && live::remove_hit(a, cw, idx - *half as usize, c, x, y);
+                Some(Act::Cmd(if bin { Cmd::RemoveVideo(v.path.clone()) } else { Cmd::Video(v.clone()) }))
+            }
             Row::Swatches(_) => Some(Act::Swatch(x)),
-            Row::Preview(_) => None,
+            Row::Preview(_) | Row::BarPreview(..) => None,
+            Row::BarPosition(_) => Some(Act::BarPos(x)),
+            Row::PowerOrder => Some(Act::PowerPill(x)),
+            Row::BarMenuItem(ci, _, first) => Some(Act::BarMenuChip(*ci, *first, x)),
             Row::Toggle { key, name, on_when, default, .. } => {
                 let on = is_on(sys::dword(HKEY_CURRENT_USER, key, name), *on_when, *default);
                 Some(Act::Flip(key, name, if on { 1 - on_when } else { *on_when }))
@@ -68,7 +85,7 @@ pub(super) fn click(x: i32, y: i32, cw: i32, ch: i32) -> Option<Act> {
             Row::Optional(id, ..) => Some(Act::Cmd(Cmd::PickUpdate(id.clone()))),
             Row::Adapter(ad, _) => Some(Act::Adapter(ad.name.clone())),
             Row::Switch(_, _, op) => Some(Act::Do(*op)),
-            Row::Info(..) | Row::Progress(..) | Row::Header(_) | Row::State(..) => None,
+            Row::Info(..) | Row::Progress(..) | Row::Header(_) | Row::State(..) | Row::Hint(..) => None,
         }
     })
 }
@@ -124,8 +141,10 @@ pub(super) unsafe fn display_or_mute(_hwnd: HWND, op: Op) {
                 hotspot::set(!on, ping);
             }
         }
+        Op::PictureScreen => backdrop::next(),
         Op::LiveScreen | Op::LiveVolume | Op::LiveSpeed | Op::LiveFit | Op::LivePause => live::change(op),
         Op::DeskColor => wall::pick_color(_hwnd),
+        Op::WallpaperLink => wall::link::start(_hwnd),
         Op::FwDomain | Op::FwPrivate | Op::FwPublic | Op::SmartScreen | Op::Pua | Op::EdgeSmartScreen | Op::EdgePua | Op::Cfa | Op::MemoryIntegrity => security::toggle(op),
         Op::HotName => unsafe { open_prompt(_hwnd, Prompt::HotName) },
         Op::HotPass => unsafe { open_prompt(_hwnd, Prompt::HotPass) },
@@ -140,6 +159,14 @@ pub(super) unsafe fn display_or_mute(_hwnd: HWND, op: Op) {
         Op::WinRustNotifyOnly => {
             if let Some(on) = winrust_notify_only_on() {
                 set_winrust_notify_only(!on);
+            }
+        }
+        Op::BarFlag(id) => topbar_opts::toggle_flag(id),
+        Op::Aurora => {
+            if let Err(e) = glass::set_aurora_enabled(!glass::aurora_enabled()) {
+                note(e.to_string());
+            } else {
+                unsafe { frame(_hwnd) };
             }
         }
         _ => {}
@@ -165,7 +192,7 @@ mod nav;
 
 pub(super) use commands::{run_cmd, sync_ui_font_row};
 pub(super) use nav::{
-    clamp_scroll, go_home, goto, refresh_page, start_drag, view_max,
+    clamp_scroll, close_subview, go_home, fill, goto, net_arrived, refresh_page, start_drag, view_max,
 };
 
 #[cfg(test)]

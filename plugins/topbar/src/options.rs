@@ -3,9 +3,6 @@
 
 use super::*;
 
-mod spacing;
-pub(crate) use spacing::*;
-
 pub(super) static OPT_VALS: std::sync::OnceLock<[std::sync::atomic::AtomicU32; OPTS.len()]> = std::sync::OnceLock::new();
 
 pub(super) fn appdata_file(name: &str) -> PathBuf {
@@ -83,16 +80,9 @@ pub(crate) fn start_recent_layout() -> StartRecentLayout {
     StartRecentLayout::from_opt(opt(Opt::StartRecent))
 }
 
-#[cfg(test)]
-#[test]
-fn start_recent_layout_preserves_the_legacy_flag() {
-    use StartRecentLayout::*;
-    assert_eq!(StartRecentLayout::from_opt(0), Off);
-    assert_eq!(StartRecentLayout::from_opt(1), Vertical);
-    assert_eq!(StartRecentLayout::from_opt(2), Horizontal);
-    assert_eq!(StartRecentLayout::from_opt(3), Off);
-    assert_eq!([Off as u32, Vertical as u32, Horizontal as u32], [0, 1, 2]);
-}
+include!("options/recent_test.rs");
+mod spacing;
+pub(crate) use spacing::*;
 
 /// PrtSc and the island's Screenshot button share this choice. 1 selects an area, 2 captures the whole screen;
 /// unset defaults to the whole screen, regardless of the selected style.
@@ -117,6 +107,13 @@ pub(crate) fn side_titles() -> bool {
 pub(crate) fn win7() -> bool {
     style() == Style::Win7
 }
+
+/// Windows 7 two-column Start menu: always on in the Windows 7 style, or opt-in on any other style.
+pub(crate) fn start_win7() -> bool { start_win7_of(win7(), opt(Opt::StartWin7)) }
+pub(crate) fn start_win7_of(style_win7: bool, opt_val: u32) -> bool { style_win7 || opt_val != 0 }
+/// macOS Start layout: active in the macOS style unless the Windows 7 Start menu is enabled.
+pub(crate) fn start_mac() -> bool { start_mac_of(mac(), start_win7()) }
+pub(crate) fn start_mac_of(is_mac: bool, is_win7: bool) -> bool { is_mac && !is_win7 }
 
 /// Whether the Settings gear shows at the bar's left end. The Windows 7 style keeps it in the tools dropdown.
 pub(crate) fn gear_on_bar() -> bool {
@@ -325,6 +322,21 @@ mod tests {
         }
         assert!(run("legacy"));
         std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn start_win7_is_on_for_win7_style_or_opt() {
+        assert!(!start_win7_of(false, 0));
+        assert!(start_win7_of(false, 1));
+        assert!(start_win7_of(true, 0));
+        assert!(start_win7_of(true, 1));
+    }
+
+    #[test]
+    fn start_mac_yields_to_win7_start() {
+        assert!(!start_mac_of(false, false));
+        assert!(!start_mac_of(false, true));
+        assert!(start_mac_of(true, false));
+        assert!(!start_mac_of(true, true));
     }
 
     #[test]

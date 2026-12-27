@@ -188,7 +188,9 @@ mod scope;
 pub use drives::drive_replies;
 pub use scope::search_drives;
 pub mod scope_menu;
+mod folder;
 mod rules;
+pub use folder::{NAMED, NAMED_ALL, NAMED_MAX, names_in};
 pub use rules::{
     Exclude, exclude_file, excludes, hidden, is_pinned, parse_excludes, pin_first, pins, pins_file,
     request, toggle_pin,
@@ -223,7 +225,6 @@ pub fn ask_all(q: &str) -> Vec<String> {
     pin_first(&mut out, q, &pins(), |p| scope::allowed(p, &selected) && !hidden(&rules, p) && Path::new(p).exists());
     out
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -17,7 +17,7 @@ fn xy(l: isize) -> (i32, i32) {
 }
 
 
-pub(crate) fn run_loop(app: Rc<App>) {
+pub(crate) fn run_loop(app: Rc<App>, show: bool) {
     // global hotkey (default Ctrl+Alt+T), changeable in rust-shortcuts
     let hwnd = app.win.handle.hwnd().unwrap();
     sync_hotkey(hwnd);
@@ -25,6 +25,23 @@ pub(crate) fn run_loop(app: Rc<App>) {
 
     // второй запуск присылает это сообщение: показать окно вместо второго диспетчера задач
     let activate_msg = single::activate_message();
+    let style_msg = winrust_common::style::msg();
+    let taskbar_msg = crate::tray_icon::taskbar_created_message();
+    if crate::sys::is_admin() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{ChangeWindowMessageFilterEx, MSGFLT_ALLOW};
+        if activate_msg != 0 {
+            // A standard launch must be able to wake this elevated tray window.
+            // Allow only the registered, payload-free show request on this HWND.
+            unsafe { ChangeWindowMessageFilterEx(hwnd.cast(), activate_msg, MSGFLT_ALLOW, std::ptr::null_mut()) };
+        }
+        if style_msg != 0 {
+            // Unelevated rust-settings / topbar broadcast WinRustStyleChanged; UIPI drops it otherwise (#2886).
+            unsafe { ChangeWindowMessageFilterEx(hwnd.cast(), style_msg, MSGFLT_ALLOW, std::ptr::null_mut()) };
+        }
+        if taskbar_msg != 0 {
+            unsafe { ChangeWindowMessageFilterEx(hwnd.cast(), taskbar_msg, MSGFLT_ALLOW, std::ptr::null_mut()) };
+        }
+    }
 
     let minimized = std::cell::Cell::new(false);
     let a = app.clone();
@@ -38,9 +55,14 @@ pub(crate) fn run_loop(app: Rc<App>) {
                 a.refresh_system_theme();
                 None
             }
-            m if m == winrust_common::style::msg() => {
+            m if style_msg != 0 && m == style_msg => {
                 winrust_common::style::reload();
                 a.apply_theme();
+                a.update_tray_meter();
+                None
+            }
+            m if taskbar_msg != 0 && m == taskbar_msg => {
+                a.restore_tray_icon();
                 None
             }
             WM_ERASEBKGND => Some(1),
@@ -51,6 +73,7 @@ pub(crate) fn run_loop(app: Rc<App>) {
             },
             WM_DISPLAYCHANGE => {
                 single::ensure_on_screen(hwnd);
+                a.update_tray_meter();
                 None
             }
             WM_SIZE => {
@@ -79,6 +102,10 @@ pub(crate) fn run_loop(app: Rc<App>) {
             }
             WM_LBUTTONUP => {
                 a.on_lbutton_up();
+                None
+            }
+            WM_CAPTURECHANGED => {
+                a.on_capture_lost();
                 None
             }
             WM_RBUTTONUP => {
@@ -117,11 +144,21 @@ pub(crate) fn run_loop(app: Rc<App>) {
                 a.on_gathered();
                 Some(0)
             }
+            STARTUP_READ => {
+                a.on_startup_read();
+                Some(0)
+            }
             WM_TIMER if w == REPAINT_TIMER => unsafe {
                 KillTimer(hwnd, w);
                 InvalidateRect(hwnd, std::ptr::null(), 0);
                 Some(0)
             },
+            WM_TIMER if w == TOAST_TIMER => {
+                unsafe { KillTimer(hwnd, w) };
+                a.ui.borrow_mut().toast = None;
+                a.invalidate();
+                Some(0)
+            }
             WM_TIMER if w == 77 => {
                 a.on_tip_timer(hwnd);
                 Some(0)
@@ -143,7 +180,7 @@ pub(crate) fn run_loop(app: Rc<App>) {
                 a.show_window();
                 Some(0)
             }
-            m if activate_msg != 0 && m == activate_msg => {
+            m if activate_msg != 0 && m == activate_msg && w == 0 && l == 0 => {
                 a.show_window();
                 Some(0)
             }
@@ -196,13 +233,6 @@ pub(crate) fn run_loop(app: Rc<App>) {
             _ => {}
         }
     });
-    // started by a hotkey or another process: Windows may keep it behind the app in front (#272)
-    if app.win.visible() {
-        if let Some(h) = app.win.handle.hwnd() {
-            winrust_common::fg::force(h as _);
-        }
-    }
-
     // Enter — запустить, Esc — закрыть: клавиши приходят в поле ввода, до окна они не доходят
     let a = app.clone();
     let _run_keys = nwg::bind_raw_event_handler(&app.run_input.handle, 0x10001, move |_hwnd, msg, w, _l| -> Option<isize> {
@@ -231,5 +261,16 @@ pub(crate) fn run_loop(app: Rc<App>) {
         }
     })
     .unwrap();
+    if show {
+        // Show only after theme and paint/GATHERED handlers are bound so the first frame paints immediately
+        // while tick 1 runs in the background (#2298).
+        app.win.set_visible(true);
+        single::ensure_on_screen(hwnd);
+        // started by a hotkey or another process: Windows may keep it behind the app in front (#272)
+        winrust_common::fg::force(hwnd as _);
+    }
+    app.last_tick.set(std::time::Instant::now());
+    app.tick();
+    app.apply_speed(); // сохранённая частота обновления (в том числе «Приостановлено»)
     nwg::dispatch_thread_events();
 }

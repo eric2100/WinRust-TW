@@ -180,6 +180,7 @@ fn push_restored_tab(text: &str, is_mod: bool, path: Option<PathBuf>, enc: super
     new_tab();
     let e = edit();
     set_text(e, text);
+    invalidate_place();
     send(e, EM_EMPTYUNDOBUFFER, 0, 0);
     send(e, EM_SETMODIFY, is_mod as usize, 0);
     DOCS.with_borrow_mut(|all| {
@@ -202,6 +203,9 @@ pub(super) fn restore_session() -> bool {
     })() else {
         return false;
     };
+    if saved.busy {
+        OWNS_SESSION.set(false); // this window leaves the files as they are; closing it asks about unsaved text
+    }
     struct RestoreGuard;
     impl Drop for RestoreGuard {
         fn drop(&mut self) {

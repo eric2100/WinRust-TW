@@ -37,10 +37,10 @@ pub(crate) fn system_icons_shown() -> bool { SYSTEM_ICONS.iter().all(|clsid| !de
 /// value too, showing clears it (#1073).
 pub(crate) fn flip_bin() {
     if bin_shown() {
-        let _ = fs::write(bin_hidden_marker(), b"");
+        desktop::toggle_bin_hidden();
         deskicons::set_shown(deskicons::RECYCLE_BIN, false);
     } else {
-        let _ = fs::remove_file(bin_hidden_marker());
+        if bin_hidden() { desktop::toggle_bin_hidden(); }
         deskicons::set_shown(deskicons::RECYCLE_BIN, true);
     }
 }
@@ -62,14 +62,14 @@ pub(crate) fn special_desktop_rows() -> Vec<Row> {
     let mut rows = vec![];
     if !deskicons::hidden(deskicons::USERS_FILES) {
         if let Some(home) = home_row().filter(|p| Path::new(p).is_dir()) {
-            rows.push(Row { name: home, dir: true, size: 0, time: 0, icon: -1, thumb: -2, hdr: false, grp: -1 });
+            rows.push(Row { display_date: None, name: home, dir: true, size: 0, time: 0, icon: -1, thumb: -2, hdr: false, grp: -1 });
         }
     }
     for (name, clsid) in [(THIS_PC_NS, deskicons::THIS_PC), (NETWORK, deskicons::NETWORK)] {
-        if !deskicons::hidden(clsid) { rows.push(Row { name: name.into(), dir: false, size: 0, time: 0, icon: -1, thumb: -2, hdr: false, grp: -1 }); }
+        if !deskicons::hidden(clsid) { rows.push(Row { display_date: None, name: name.into(), dir: false, size: 0, time: 0, icon: -1, thumb: -2, hdr: false, grp: -1 }); }
     }
-    if bin_shown() { rows.push(Row { name: BIN.into(), dir: false, size: 0, time: 0, icon: -1, thumb: -2, hdr: false, grp: -1 }); }
-    if !deskicons::hidden(deskicons::CONTROL_PANEL) { rows.push(Row { name: CONTROL_PANEL.into(), dir: false, size: 0, time: 0, icon: -1, thumb: -2, hdr: false, grp: -1 }); }
+    if bin_shown() { rows.push(Row { display_date: None, name: BIN.into(), dir: false, size: 0, time: 0, icon: -1, thumb: -2, hdr: false, grp: -1 }); }
+    if !deskicons::hidden(deskicons::CONTROL_PANEL) { rows.push(Row { display_date: None, name: CONTROL_PANEL.into(), dir: false, size: 0, time: 0, icon: -1, thumb: -2, hdr: false, grp: -1 }); }
     rows
 }
 

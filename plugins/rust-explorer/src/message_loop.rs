@@ -5,7 +5,7 @@ use super::*;
 pub(super) unsafe fn run(browser: HWND) {
     unsafe {
         let mut msg = std::mem::zeroed();
-        while winrust_common::msg::next(&mut msg) {
+        while runtime_guard::next_message(&mut msg) {
             let list = ST.with_borrow(|st| st.list);
             // Before translating or dispatching to the focused child: the list, address/search
             // edit and navigation all share the close-tab and reopen-tab shortcuts, but owned dialogs have their own root

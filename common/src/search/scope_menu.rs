@@ -2,7 +2,7 @@ use super::scope::settings;
 use std::{fs, ptr::null_mut};
 use windows_sys::Win32::{Foundation::*, UI::WindowsAndMessaging::*};
 pub fn title() -> &'static str {
-    crate::t!("Область поиска","Search scope",tw:"搜尋範圍",zh:"搜索范围",ja:"検索範囲",ko:"검색 범위",de:"Suchbereich",fr:"Zone de recherche",pt:"Escopo da pesquisa",es:"Ámbito de búsqueda",cs:"Rozsah hledání",uk:"Область пошуку",tr:"Arama kapsamı")
+    crate::t!("Область поиска","Search scope",tw:"搜尋範圍",zh:"搜索范围",ja:"検索範囲",ko:"검색 범위",de:"Suchbereich",fr:"Zone de recherche",pt:"Escopo da pesquisa",es:"Ámbito de búsqueda",cs:"Rozsah hledání",uk:"Область пошуку",tr:"Arama kapsamı",ar:"نطاق البحث")
 }
 /// # Safety
 /// Owner must be a valid window on this thread.
@@ -23,7 +23,7 @@ pub unsafe fn show(owner: HWND) {
         }
         item(
             3,
-            crate::t!("Все диски","All drives",tw:"所有磁碟機",zh:"所有驱动器",ja:"全ドライブ",ko:"모든 드라이브",fr:"Tous les lecteurs",es:"Todas las unidades",de:"Alle Laufwerke",pt:"Todas as unidades",cs:"Všechny jednotky",uk:"Усі диски",tr:"Tüm sürücüler"),
+            crate::t!("Все диски","All drives",tw:"所有磁碟機",zh:"所有驱动器",ja:"全ドライブ",ko:"모든 드라이브",fr:"Tous les lecteurs",es:"Todas las unidades",de:"Alle Laufwerke",pt:"Todas as unidades",cs:"Všechny jednotky",uk:"Усі диски",tr:"Tüm sürücüler",ar:"كل الأقراص"),
             all.iter().all(|d| drives.contains(*d)),
         );
         for d in all {

@@ -5,9 +5,6 @@ use crate::ui::pal;
 use std::{cell::{Cell, RefCell}, path::PathBuf, ptr};
 use windows_sys::Win32::{Foundation::*, Graphics::Gdi::*, UI::{Controls::*, WindowsAndMessaging::*}};
 
-mod access;
-pub(super) use access::{access_item, access_keys, file_item};
-pub use access::menu_char;
 pub(crate) mod assets;
 mod chrome; // custom frame padding and rounded-region trim
 
@@ -81,6 +78,7 @@ pub unsafe fn item(m: HMENU, id: usize, glyph: &'static str, label: &str, checke
     insert(m, id, label, glyph, checked, false, std::ptr::null_mut());
 }
 
+include!("access.rs");
 /// An item with a picture of its own (a 32-bit bitmap, e.g. a program's icon) in the place of the glyph. The caller deletes the bitmap
 /// after `track`.
 pub unsafe fn item_icon(m: HMENU, id: usize, label: &str, bitmap: HBITMAP) {
@@ -241,6 +239,40 @@ fn parts(e: &Entry) -> (&[u16], &[u16]) {
         (&text[..i], &text[i + 1..])
     } else {
         (text, &[])
+    }
+}
+
+fn accelerator(label: &[u16]) -> Option<u16> {
+    let mut chars = label.iter().copied();
+    while let Some(c) = chars.next() {
+        if c == b'&' as u16 {
+            let key = chars.next()?;
+            if key != b'&' as u16 { return Some(key); }
+        }
+    }
+    None
+}
+
+/// Native menus otherwise leave WM_MENUCHAR to the owner for themed rows with an & accelerator.
+pub unsafe fn menu_char(m: HMENU, pressed: u16) -> Option<LRESULT> {
+    let key = char::from_u32(pressed as u32)?.to_lowercase().next()?;
+    let mut hi = None;
+    let mut hits = Vec::new();
+    for pos in 0..GetMenuItemCount(m).max(0) as u32 {
+        let mut mi = MENUITEMINFOW { cbSize: size_of::<MENUITEMINFOW>() as u32, fMask: MIIM_DATA | MIIM_STATE, ..Default::default() };
+        if GetMenuItemInfoW(m, pos, 1, &mut mi) == 0 { continue; }
+        if mi.fState & MFS_HILITE != 0 { hi = Some(pos); }
+        if mi.fState & MFS_DISABLED != 0 { continue; }
+        let Some(e) = ours(ODT_MENU, mi.dwItemData) else { continue };
+        let mnemonic = if e.shell { accelerator(parts(e).0) } else { e.access.map(u16::from) };
+        if mnemonic.and_then(|c| char::from_u32(c as u32)).and_then(|c| c.to_lowercase().next()) == Some(key) {
+            hits.push(pos);
+        }
+    }
+    match hits.as_slice() {
+        [] => None,
+        [pos] => Some((pos | MNC_EXECUTE << 16) as LRESULT),
+        _ => { let p = hits.iter().find(|&&p| hi.is_none_or(|hi| p > hi)).unwrap_or(&hits[0]); Some((p | MNC_SELECT << 16) as LRESULT) }
     }
 }
 

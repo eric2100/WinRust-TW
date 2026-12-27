@@ -44,6 +44,7 @@ pub(crate) unsafe fn thumb_spacing(list: HWND) {
     SelectObject(dc, old);
     ReleaseDC(list, dc);
     let line_h = (tm.tmHeight + tm.tmExternalLeading).max(1);
+    if drive_tiles::on(list) { return drive_tiles::lay_out(list, line_h); }
     ST.with(|c| {
         if let Ok(mut st) = c.try_borrow_mut() {
             // labels are refilled lazily when the list asks for a visible item; empty = not built yet
@@ -187,7 +188,7 @@ pub unsafe fn begin_rename(list: HWND, edit: HWND, item: usize, is_dir: bool, na
     let himl = SendMessageW(list, LVM_GETIMAGELIST, LVSIL_SMALL as usize, 0);
     let (mut iw, mut ih) = (0, 0);
     ImageList_GetIconSize(himl as _, &mut iw, &mut ih);
-    let left = r.left + sc(16) + iw + sc(12);
+    let left = r.left + icon_x() + iw + sc(12);
     let right = (r.left + cw0 - sc(12)).max(left + sc(48));
     let eh = sc(20).min((r.bottom - r.top - sc(8)).max(sc(16)));
     let top = (r.top + r.bottom - eh) / 2;

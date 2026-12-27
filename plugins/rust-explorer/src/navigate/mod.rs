@@ -6,8 +6,9 @@ use super::*;
 
 const SEE_MASK_FLAG_NO_UI: u32 = 0x0000_0400;
 
-/// Back / forward along the visited-folder trail.
+/// Back / forward along the visited-folder trail. Search results are not on it: from them Back leads to the folder they cover.
 pub(super) fn nav(h: HWND, back: bool) {
+    if back && ui::searching() { return go(h, cur_dir()); }
     let to = ST.with_borrow_mut(|st| if back { st.hist.back() } else { st.hist.forward() });
     if let Some(p) = to {
         NAV.store(true, Relaxed);
@@ -81,7 +82,7 @@ fn run_address_cmd(h: HWND, raw: &str, dir: &Path) -> bool {
 
 /// Opens `p` from the address bar or the left pane: network paths connect on a worker (the server and the login box
 /// can wait), virtual/portable/archive folders load directly, bare commands like `cmd` or `code .` run in the current
-/// folder, and everything else opens right away (`go`).
+/// folder, a file's path opens the file, and everything else opens right away (`go`).
 pub(super) fn open_path(h: HWND, p: PathBuf) {
     let request = wm::NETWORK_NAV.bump();
     let (server, share) = (unc_server(&p), unc_share(&p));
@@ -99,10 +100,12 @@ pub(super) fn open_path(h: HWND, p: PathBuf) {
             };
             let _ = wm::NET.post(hw as isize, (request, p, result));
         });
+    } else if p.is_absolute() && !remote(&p) && p.is_file() && zipx::split_zip(&p).is_none() {
+        unsafe { activate(h, p, false) }; // a file's path opens the file, as in Explorer
     // a full path is no command: `go` reads it on a worker, asking here would freeze the window on a mapped drive that is offline
-    } else if p.is_absolute() || this_pc(&p) || is_bin(&p) || sh::is_portable(&p) || zipx::split_zip(&p).is_some() || p.is_dir() || !run_address_cmd(h, &p.to_string_lossy(), &cur_dir()) {
+    } else if p.is_absolute() || this_pc(&p) || is_bin(&p) || sh::is_portable(&p) || zipx::split_zip(&p).is_some() {
         go(h, p);
-    }
+    } else if !run_address_cmd(h, &p.to_string_lossy(), &cur_dir()) { go(h, typed::missing(p, &cur_dir())); }
 }
 
 pub(super) fn put(h: HWND, msg: u32, wp: usize, lp: isize) -> isize { unsafe { SendMessageW(h, msg, wp, lp) } }
@@ -197,29 +200,7 @@ pub(super) fn tab_text(tab: HWND, _i: usize, _text: &str, _insert: bool) {
     if !tab.is_null() { unsafe { InvalidateRect(tab, ptr::null(), 0) }; }
 }
 
-/// Strips a Windows shortcut extension (`.lnk` / `.url` / `.pif`) when a non-empty stem precedes it.
-fn strip_link_ext(name: &str) -> &str {
-    let Some(i) = name.len().checked_sub(4).filter(|&i| i > 0 && name.is_char_boundary(i)) else { return name };
-    let (stem, ext) = name.split_at(i);
-    if !stem.ends_with(['\\', '/']) && [".lnk", ".url", ".pif"].iter().any(|x| ext.eq_ignore_ascii_case(x)) { stem } else { name }
-}
-
-/// Display text of a row: shortcuts always hide their `.lnk` / `.url` / `.pif` extension (matching Explorer),
-/// and desktop rows also reduce public-desktop paths to the file name and localize the Recycle Bin.
-pub(super) fn shown_name(name: &str, desktop: bool) -> String {
-    display_label(name, desktop, ui::searching())
-}
-
-/// The text of a row: the file name alone on the desktop and for search results (their rows carry whole paths), the
-/// row's own name otherwise.
-fn display_label(name: &str, desktop: bool, search: bool) -> String {
-    if desktop && let Some(n) = display_name(name) { return n; }
-    if desktop && name == BIN { return t!("Корзина", "Recycle Bin", ja: "ごみ箱", pt: "Lixeira", zh: "回收站", es: "Papelera de reciclaje", de: "Papierkorb", fr: "Corbeille", tr: "Geri Dönüşüm Kutusu", tw: "資源回收筒", ko: "휴지통", uk: "Кошик").to_string(); }
-    // the file name of a `&str` path is a part of it, so `to_str` cannot fail: one copy, made after the extension is cut
-    let shown = if desktop || search { std::path::Path::new(name).file_name().and_then(|n| n.to_str()).unwrap_or(name) } else { name };
-    if desktop { strip_link_ext(shown) } else { shown }.to_string()
-}
-
+include!("labels.rs");
 /// Whether `name`, lowercased, begins with `lower` (already lowercase). Only as much of `name` is lowercased as `lower`
 /// is long, and nothing is copied. 'Σ' lowercases by what follows it (a final 'ς'), so a name with one is converted whole.
 fn starts_with_lower(name: &str, lower: &str) -> bool {
@@ -239,7 +220,7 @@ pub(super) fn find_row<N: IntoIterator<Item = String>>(len: usize, start: usize,
 
 pub(super) fn this_pc(path: &Path) -> bool { path.as_os_str() == THIS_PC }
 
-pub(super) fn pc_label() -> &'static str { t!("Этот компьютер", "This PC", ja: "PC", pt: "Este Computador", zh: "此电脑", es: "Este equipo", de: "Dieser PC", fr: "Ce PC", tr: "Bu Bilgisayar", tw: "本機", ko: "내 PC", uk: "Цей ПК") }
+pub(super) fn pc_label() -> &'static str { t!("Этот компьютер", "This PC", ar: "هذا الكمبيوتر", ja: "PC", pt: "Este Computador", zh: "此电脑", es: "Este equipo", de: "Dieser PC", fr: "Ce PC", tr: "Bu Bilgisayar", tw: "本機", ko: "내 PC", uk: "Цей ПК") }
 
 pub(super) fn address_text(path: &Path) -> String {
     if this_pc(path) { pc_label().into() } else { path.to_string_lossy().into_owned() }
@@ -278,9 +259,10 @@ pub(super) fn col(list: HWND, i: i32, text: &str, width: i32) {
 
 mod closed;
 mod tabs;
+mod typed; pub(super) use typed::typed_path;
 mod view;
-pub(super) use closed::{Closed, tab_put_back, tab_reopen};
-pub(super) use tabs::{parse_tab_move, tab_close, tab_close_at, tab_detach, tab_drop_index, tab_give, tab_insert, tab_move, tab_new, tab_open, tab_select};
+pub(super) use closed::{Closed, tab_open_front, tab_put_back, tab_reopen};
+pub(super) use tabs::{parse_tab_move, tab_close, tab_close_at, tab_detach, tab_drop_index, tab_give, tab_insert, tab_move, tab_new, tab_open, tab_select, tab_show};
 pub(super) use view::{apply_folder_view, replace_normal_imagelist, rescale_thumbs, set_thumb_size, set_thumbs, toggle_compact, toggle_view, zoom};
 
 #[cfg(test)]
@@ -288,7 +270,7 @@ pub(super) fn sample_state(dir: &str, names: &[&str]) -> RefCell<State> {
     RefCell::new(State {
         list: ptr::null_mut(), main_list: ptr::null_mut(), glist: ptr::null_mut(), grouped_icons: false, groups: vec![], collapsed: Default::default(), hidden: vec![], ghiml: 0, tab: ptr::null_mut(), edit: ptr::null_mut(),
         dir: PathBuf::from(dir), labels: vec![],
-        rows: names.iter().map(|&n| Row { name: n.into(), dir: false, size: 0, time: 0, icon: -1, thumb: -2, hdr: false, grp: -1 }).collect(),
+        rows: names.iter().map(|&n| Row { display_date: None, name: n.into(), dir: false, size: 0, time: 0, icon: -1, thumb: -2, hdr: false, grp: -1 }).collect(),
         thumbs: false, himl: 0, tabs: vec![], active: 0, hist: Hist::default(),
     })
 }

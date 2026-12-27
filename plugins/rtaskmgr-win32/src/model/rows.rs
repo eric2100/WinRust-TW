@@ -1,4 +1,4 @@
-use crate::{data::*, res::Res, suspect};
+use crate::{data::*, suspect};
 use std::collections::HashMap;
 use super::{Row, dec, fmt_cpu, fmt_disk_ru, fmt_mem_ru, fmt_net_ru};
 
@@ -12,8 +12,13 @@ pub(super) fn friendly(d: &Data, p: &Proc) -> String {
     plain_name(p).to_string()
 }
 
-fn plain_name(p: &Proc) -> &str {
+pub(super) fn plain_name(p: &Proc) -> &str {
     p.name.strip_suffix(".exe").or_else(|| p.name.strip_suffix(".EXE")).unwrap_or(&p.name)
+}
+
+/// The name of the svchost.exe group.
+pub(super) fn service_host() -> &'static str {
+    t!("Узел службы", "Service host", ar: "مضيف الخدمة", ja: "サービス ホスト", pt: "Host de serviço", zh: "服务主机", es: "Host de servicio", de: "Dienst-Host", fr: "Hôte de service", tr: "Hizmet ana bilgisayarı", tw: "服務主機", uk: "Вузол служби")
 }
 
 pub(super) fn svc_display(d: &Data, pid: u32) -> Option<String> {
@@ -24,7 +29,7 @@ pub(super) fn svc_display(d: &Data, pid: u32) -> Option<String> {
 pub(super) fn child_name(d: &Data, p: &Proc) -> String {
     if p.name.eq_ignore_ascii_case("svchost.exe") {
         if let Some(s) = svc_display(d, p.pid) {
-            return tf!("Узел службы: {s}", "Service host: {s}", ja: "サービス ホスト: {s}", pt: "Host de serviço: {s}", zh: "服务主机：{s}", es: "Host de servicio: {s}", de: "Dienst-Host: {s}", fr: "Hôte de service : {s}", tr: "Hizmet ana bilgisayarı: {s}", tw: "服務主機：{s}", uk: "Вузол служби: {s}");
+            return tf!("Узел службы: {s}", "Service host: {s}", ar: "مضيف الخدمة: {s}", ja: "サービス ホスト: {s}", pt: "Host de serviço: {s}", zh: "服务主机：{s}", es: "Host de servicio: {s}", de: "Dienst-Host: {s}", fr: "Hôte de service : {s}", tr: "Hizmet ana bilgisayarı: {s}", tw: "服務主機：{s}", uk: "Вузол служби: {s}");
         }
     }
     if let Some(t) = &p.title {
@@ -48,13 +53,13 @@ pub(super) fn tip_for(procs: &[&Proc], group: bool) -> String {
     }
     by_text.sort_by_key(|e| std::cmp::Reverse(e.0));
     let total = by_text.len();
-    let mut s = String::from(t!("Почему помечено:", "Why flagged:", ja: "フラグが付いた理由:", pt: "Por que foi sinalizado:", zh: "标记原因：", es: "Por qué se marcó:", de: "Grund der Markierung:", fr: "Pourquoi signalé :", tr: "İşaretlenme nedeni:", tw: "標記原因：", uk: "Чому позначено:"));
+    let mut s = String::from(t!("Почему помечено:", "Why flagged:", ar: "سبب وضع العلامة:", ja: "フラグが付いた理由:", pt: "Por que foi sinalizado:", zh: "标记原因：", es: "Por qué se marcó:", de: "Grund der Markierung:", fr: "Pourquoi signalé :", tr: "İşaretlenme nedeni:", tw: "標記原因：", uk: "Чому позначено:"));
     for (sev, t, pids) in by_text.into_iter().take(6) {
-        let who = if pids.len() > 1 { tf!(" (процессов: {})", " (processes: {})", ja: " (プロセス: {})", pt: " (processos: {})", zh: " （进程数：{}）", es: " (procesos: {})", de: " (Prozesse: {})", fr: " (processus : {})", tr: " (işlemler: {})", tw: " （處理程序數：{}）", uk: " (процесів: {})", pids.len()) } else if group && procs.len() > 1 { format!(" [PID {}]", pids[0]) } else { String::new() };
+        let who = if pids.len() > 1 { tf!(" (процессов: {})", " (processes: {})", ar: " (العمليات: {})", ja: " (プロセス: {})", pt: " (processos: {})", zh: " （进程数：{}）", es: " (procesos: {})", de: " (Prozesse: {})", fr: " (processus : {})", tr: " (işlemler: {})", tw: " （處理程序數：{}）", uk: " (процесів: {})", pids.len()) } else if group && procs.len() > 1 { format!(" [PID {}]", pids[0]) } else { String::new() };
         s += &format!("\n{} — {t}{who}", suspect::sev_word(sev));
     }
     if total > 6 {
-        s += &tf!("\n… и ещё причин: {}", "\n… and {} more reasons", ja: "\n… ほか {} 件の理由", pt: "\n… e mais {} motivos", zh: "\n…以及另外 {} 个原因", es: "\n… y {} motivos más", de: "\n… und {} weitere Gründe", fr: "\n… et {} autres raisons", tr: "\n· ve {} neden daha", tw: "\n…以及另外 {} 個原因", uk: "\n… і ще причин: {}", total - 6);
+        s += &tf!("\n… и ещё причин: {}", "\n… and {} more reasons", ar: "\n… و{} من الأسباب الأخرى", ja: "\n… ほか {} 件の理由", pt: "\n… e mais {} motivos", zh: "\n…以及另外 {} 个原因", es: "\n… y {} motivos más", de: "\n… und {} weitere Gründe", fr: "\n… et {} autres raisons", tr: "\n· ve {} neden daha", tw: "\n…以及另外 {} 個原因", uk: "\n… і ще причин: {}", total - 6);
     }
     s
 }
@@ -67,9 +72,9 @@ pub(super) fn proc_row(d: &Data, key: String, depth: u8, name: String, members: 
     let gpu: f32 = members.iter().map(|p| p.gpu).fold(0.0, f32::max);
     let sev = members.iter().flat_map(|p| p.reasons.iter()).map(|r| r.sev).max().unwrap_or(0);
     let status = if members.iter().all(|p| d.suspended.contains(&p.pid)) {
-        t!("Приостановлен", "Suspended", ja: "中断中", pt: "Suspenso", zh: "已挂起", es: "Suspendido", de: "Angehalten", fr: "Suspendu", tr: "Askıya alınmış", tw: "已暫停", uk: "Призупинено")
+        t!("Приостановлен", "Suspended", ar: "معلّق", ja: "中断中", pt: "Suspenso", zh: "已挂起", es: "Suspendido", de: "Angehalten", fr: "Suspendu", tr: "Askıya alınmış", tw: "已暫停", uk: "Призупинено")
     } else if members.iter().all(|p| d.efficiency.contains(&p.pid)) {
-        t!("Эффективность", "Efficiency", ja: "効率", pt: "Eficiência", zh: "能效", es: "Eficiencia", de: "Effizienz", fr: "Efficacité", tr: "Verimlilik", tw: "效率", uk: "Ефективність")
+        t!("Эффективность", "Efficiency", ar: "الكفاءة", ja: "効率", pt: "Eficiência", zh: "能效", es: "Eficiencia", de: "Effizienz", fr: "Efficacité", tr: "Verimlilik", tw: "效率", uk: "Ефективність")
     } else {
         ""
     };
@@ -91,23 +96,6 @@ pub(super) fn proc_row(d: &Data, key: String, depth: u8, name: String, members: 
     }
 }
 
-
-pub(super) fn matches(d: &Data, p: &Proc, q: &str) -> bool {
-    matches_with(p, q, |e| d.res.get(e))
-}
-
-/// The search test of one process. `lookup` reads the exe's description and publisher (a lock and a copy in the
-/// cache): it runs at most once, and only when the name and PID did not match already.
-fn matches_with(p: &Proc, q: &str, lookup: impl FnOnce(&str) -> Option<Res>) -> bool {
-    if p.name.to_lowercase().contains(q) || p.pid.to_string() == q {
-        return true;
-    }
-    let res = p.exe.as_deref().and_then(lookup);
-    let shown = res.as_ref().map(|r| r.desc.as_str()).filter(|s| !s.is_empty()).unwrap_or_else(|| plain_name(p)); // as friendly()
-    shown.to_lowercase().contains(q)
-        || res.as_ref().is_some_and(|r| r.company.to_lowercase().contains(q))
-        || p.title.as_deref().is_some_and(|t| t.to_lowercase().contains(q))
-}
 
 pub(super) fn is_webview(p: &Proc) -> bool {
     p.name.eq_ignore_ascii_case("msedgewebview2.exe")
@@ -220,24 +208,6 @@ pub fn keep_order(rows: Vec<Row>, order: &[String]) -> Vec<Row> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn search_reads_the_exe_details_once_and_only_when_needed() {
-        let p = Proc {
-            pid: 42, ppid: 0, name: "app.exe".into(), exe: Some(r"C:\X\app.exe".into()), cpu: 0.0, avg: 0.0,
-            mem: 0, commit: 0, disk: 0.0, net: 0.0, gpu: 0.0,
-            reasons: vec![], title: Some("Отчёт".into()), user: String::new(),
-        };
-        let res = Res { icon: 0, desc: "Фоторедактор".into(), company: "Contoso".into() };
-        let calls = std::cell::Cell::new(0);
-        let found = |q: &str, res: Option<&Res>| matches_with(&p, q, |_| { calls.set(calls.get() + 1); res.cloned() });
-        assert!(found("app", Some(&res)) && found("42", Some(&res)));
-        assert_eq!(calls.get(), 0, "a name or PID match needs no lookup");
-        assert!(found("фото", Some(&res)) && found("contoso", Some(&res)) && found("отчёт", Some(&res)) && !found("zzz", Some(&res)));
-        assert_eq!(calls.get(), 4, "one lookup per process, not one per field");
-        // without a description the name without ".exe" is what is shown and searched, as before
-        assert!(found("app", None) && !found("фото", None) && !found("contoso", None) && !found("4", None));
-    }
 
     #[test]
     fn text_sort_preserves_ties_and_keeps_children_with_their_group() {

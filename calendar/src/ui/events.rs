@@ -126,7 +126,7 @@ impl Panel for App {
                     }
                     for s in &mut self.cal.cfg[1..] {
                         for t in ["{12時}", "{24時}", "{12EN}", "{中文時間}"] {
-                            *s = s.replace(t, if half { "{12時}" } else { "{24時}" });
+                            *s = s.replace(t, "{時間}");
                         }
                     }
                 } else {

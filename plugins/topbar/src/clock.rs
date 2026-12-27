@@ -3,9 +3,6 @@
 
 use super::*;
 
-mod almanac;
-use almanac::lunar_lines;
-
 thread_local! {
     pub(super) static SHOW_SECONDS: Cell<bool> = const { Cell::new(true) };
     pub(super) static DISCORD: RefCell<Vec<(HWND, u32)>> = const { RefCell::new(Vec::new()) }; // Discord windows with unread messages and how many
@@ -21,7 +18,7 @@ fn pref(name:&str)->Option<PathBuf>{
 pub(super) fn open_almanac()->bool{
     std::env::current_exe().ok().and_then(|p|Command::new(p.with_file_name("almanac.exe")).spawn().ok()).is_some()
 }
-
+include!("clock/lunar.rs");
 pub(super) unsafe fn clock_texts() -> (String, String) {
     clock_texts_on(false)
 }
@@ -41,7 +38,7 @@ pub(super) unsafe fn clock_texts_on(side: bool) -> (String, String) {
             }
             SHOW_SECONDS.set(!pref("hide-seconds").is_some_and(|p|p.exists()));
         }
-        let secs=SHOW_SECONDS.get();
+        let secs=if cfg.is_empty(){settings::clock_format::seconds()}else{SHOW_SECONDS.get()};
         let h24=cfg.lines().next().map_or(h24.unwrap_or(true),|s|!s.contains('H'));
         lunar_lines(&t,cfg,secs,h24).unwrap_or_else(||settings::clock_format::render(&t,clock_texts_for(&t,0x0400,h24,secs),side))
     })
@@ -159,6 +156,7 @@ pub(super) fn clock_prefs() -> (Option<i32>, Option<bool>) {
         if at == sec {
             return v;
         }
+
         let read = |name: &str| clock_cfg_file(name).and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
         let off = clock_offset_of(&read("clock-offset.txt"));
         let h24 = match read("clock-24h.txt").trim().to_ascii_lowercase().as_str() {
@@ -244,6 +242,9 @@ fn almanac_midnight() {
     let mut t: SYSTEMTIME=unsafe{zeroed()};
     t.wYear=2026;t.wMonth=12;t.wDay=21;t.wDayOfWeek=1;t.wSecond=9;
     let lines=lunar_lines(&t,"",true,true).unwrap();
+    for token in ["{12時}","{24時}","{12EN}","{中文時間}"] {
+        assert_eq!(lunar_lines(&t,&format!("GBST\n{token}\n"),true,true).unwrap().0,"00:00:09");
+    }
     assert_eq!(lines.0,"2026/12/21(一) 00:00:09");
     assert_eq!(lines.1,"丙午年冬月十三  · 明日冬至");
     t.wDay=22;

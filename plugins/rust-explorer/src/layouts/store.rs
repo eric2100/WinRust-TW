@@ -15,7 +15,7 @@ pub(super) const LIMIT: usize = 20;
 const MAX: u64 = 8 * 1024 * 1024;
 type Points = HashMap<String, (i32, i32)>;
 
-pub(super) fn bad() -> io::Error { io::Error::new(io::ErrorKind::InvalidData, t!("Неверное расположение значков", "Invalid icon layout", ja: "アイコンの配置データが無効です", pt: "Dados de disposição dos ícones inválidos", zh: "图标布局数据无效", cs: "Neplatná data rozložení ikon", es: "Datos de distribución de iconos no válidos", de: "Ungültige Daten für die Symbolanordnung", fr: "Données de disposition des icônes invalides", tr: "Simge düzeni verileri geçersiz", tw: "圖示版面配置資料無效", ko: "아이콘 배치 데이터가 잘못되었습니다", uk: "Некоректне розташування значків")) }
+pub(super) fn bad() -> io::Error { io::Error::new(io::ErrorKind::InvalidData, t!("Неверное расположение значков", "Invalid icon layout", ar: "تخطيط رموز غير صالح", ja: "アイコンの配置データが無効です", pt: "Dados de disposição dos ícones inválidos", zh: "图标布局数据无效", cs: "Neplatná data rozložení ikon", es: "Datos de distribución de iconos no válidos", de: "Ungültige Daten für die Symbolanordnung", fr: "Données de disposition des icônes invalides", tr: "Simge düzeni verileri geçersiz", tw: "圖示版面配置資料無效", ko: "아이콘 배치 데이터가 잘못되었습니다", uk: "Некоректне розташування значків")) }
 
 // Unlike the legacy reader, reject partial lines and ambiguous or stacked positions.
 pub(super) fn validate(text: &str) -> io::Result<((i32, i32), Points)> {
@@ -57,6 +57,23 @@ fn renamed_position_text(text: &str, old: &str, new: &str) -> io::Result<Option<
             _ => Some(format!("{line}\n")),
         }
     }).collect()))
+}
+
+/// The same for several at once, so that two icons can swap names. The cell of an icon that is gone gives up its name.
+fn renamed_positions_text(text: &str, names: &[(String, String)]) -> io::Result<String> {
+    validate(text)?;
+    let new_names: HashMap<&str, &str> = names.iter().map(|(old, new)| (old.as_str(), new.as_str())).collect();
+    let taken: HashSet<&str> = new_names.values().copied().collect();
+    Ok(text.lines().filter_map(|line| {
+        let mut fields = line.splitn(3, '\t');
+        match (fields.next(), fields.next(), fields.next()) {
+            (Some(x), Some(y), Some(name)) if x != "#cell" => match new_names.get(name) {
+                Some(new) => Some(format!("{x}\t{y}\t{new}\n")),
+                None => (!taken.contains(name)).then(|| format!("{line}\n")),
+            },
+            _ => Some(format!("{line}\n")),
+        }
+    }).collect())
 }
 
 /// Append newly created icon positions while leaving every existing saved cell intact (including off-screen ones).
@@ -157,6 +174,16 @@ impl Store {
 
     pub(super) fn slot(&self, i: usize) -> PathBuf { self.root.join(format!("auto-{i:02}.layout")) }
     pub(super) fn undo(&self) -> PathBuf { self.root.join("undo.layout") }
+    /// Last good desktop layout next to the live file: an update or a crash must not lose the user's arrangement.
+    pub(super) fn backup(&self) -> PathBuf { self.live.with_file_name("desktop-icons.backup.txt") }
+    /// Puts it back when the live file is missing or damaged; "arrange" removes both, so it stays undone.
+    pub(super) fn restore_backup(&self) -> io::Result<bool> {
+        if self.current()?.is_some() { return Ok(false); }
+        let Some(raw) = read(&self.backup())? else { return Ok(false); };
+        let Some(text) = std::str::from_utf8(&raw).ok().filter(|t| validate(t).is_ok()) else { return Ok(false); };
+        atomic(&self.live, text.as_bytes())?;
+        Ok(true)
+    }
 
     pub(super) fn history(&self) -> io::Result<Vec<CopyPoint>> {
         let mut v = Vec::new();
@@ -213,6 +240,7 @@ impl Store {
             self.remember(old)?;
         }
         atomic(&self.live, text.as_bytes())?;
+        atomic(&self.backup(), text.as_bytes())?;
         self.remember(text)
     }
 
@@ -220,6 +248,11 @@ impl Store {
         let Some(text) = self.current()? else { return Ok(()) };
         if let Some(renamed) = renamed_position_text(&text, old, new)? { self.persist(&renamed)?; }
         Ok(())
+    }
+
+    pub(super) fn rename_positions(&self, names: &[(String, String)]) -> io::Result<()> {
+        let Some(text) = self.current()? else { return Ok(()) };
+        self.persist(&renamed_positions_text(&text, names)?)
     }
 
     pub(super) fn add_positions(&self, entries: &[(String, (i32, i32))], stale: Option<&str>) -> io::Result<()> {
@@ -231,6 +264,10 @@ impl Store {
     pub(super) fn arrange(&self) -> io::Result<()> {
         if let Some(data) = self.current()? { self.remember(&data)?; }
         match fs::remove_file(&self.live) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            r => r?,
+        }
+        match fs::remove_file(self.backup()) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
             r => r,
         }
@@ -239,7 +276,7 @@ impl Store {
     pub(super) fn restore(&self, chosen: &CopyPoint, visible: &str, names: &[String]) -> io::Result<()> {
         let (_, points) = validate(&chosen.data)?;
         if !names.iter().any(|name| points.contains_key(name)) {
-            return Err(io::Error::other(t!("Нет совпадающих значков.", "No matching icons on this desktop.", tw: "此桌面上沒有相符的圖示。", zh: "当前桌面没有匹配的图标。", es: "No hay iconos coincidentes en este escritorio.", uk: "Немає відповідних значків.")));
+            return Err(io::Error::other(t!("Нет совпадающих значков.", "No matching icons on this desktop.", ar: "لا توجد رموز مطابقة على سطح المكتب هذا.", tw: "此桌面上沒有相符的圖示。", zh: "当前桌面没有匹配的图标。", es: "No hay iconos coincidentes en este escritorio.", uk: "Немає відповідних значків.", fr: "Aucune icône correspondante sur ce Bureau.", de: "Keine passenden Symbole auf diesem Desktop.", tr: "Bu masaüstünde eşleşen simge yok.")));
         }
         let previous = self.current()?.unwrap_or_else(|| visible.to_owned());
         let rollback = CopyPoint::new(0, &previous)?;
@@ -256,6 +293,7 @@ impl Store {
             if let Some(raw) = old_undo { atomic(&undo, &raw)?; } else { fs::remove_file(undo)?; }
             return Err(e);
         }
+        atomic(&self.backup(), data.as_bytes())?;
         Ok(())
     }
 }

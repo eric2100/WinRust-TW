@@ -7,3 +7,12 @@ fn packaged_calendar() {
         assert_eq!(result.code(), Some(code));
     }
 }
+
+#[test]
+fn calendar_version_matches_signing_contract() {
+    let release = env!("CARGO_PKG_VERSION");
+    let res = include_str!("../calendar.rc");
+    for (name, version) in [("FileVersion", release.replace('-', ".")), ("ProductVersion", release.to_owned())] {
+        assert!(res.contains(&format!(r#"VALUE "{name}","{version}""#)), "{name} must be {version}");
+    }
+}
