@@ -1,8 +1,8 @@
 use std::{ffi::c_void, path::{Path, PathBuf}};
 use windows::{core::*, Win32::{Foundation::*, System::Ole::*, UI::{Shell::*, WindowsAndMessaging::*}}};
-use super::{is_portable, bg_menu::folder_bg_context_menu, clip::{selection_ui, ui}, menu_util::{CMIC_MASK_ASYNCOK, CMIC_MASK_NOASYNC, QUERY_TIMEOUT_MS, MenuMessages, SHELL_MENU_BUSY, MENU_HOST_REG, MenuMessagesGuard, strip_system_zip, hide_shell_pins, insert_extra_items, MenuChoice, command_verb, shell_verb_is_read_only, invoke_shell_verb, menu_host_proc}};
+use super::{is_portable, bg_menu::folder_bg_context_menu, clip::selection_ui, menu_util::{CMIC_MASK_ASYNCOK, CMIC_MASK_NOASYNC, QUERY_TIMEOUT_MS, MenuMessages, SHELL_MENU_BUSY, MENU_HOST_REG, MenuMessagesGuard, strip_system_zip, hide_shell_pins, insert_extra_items, MenuChoice, command_verb, shell_verb_is_read_only, invoke_shell_verb, menu_host_proc, query_shell_menu}};
 #[cfg(test)]
-use super::menu_util::is_plain_command;
+use super::{clip::ui, menu_util::{is_plain_command, query_populated}};
 
 pub(super) enum MenuTarget {
     Selection(Vec<PathBuf>),
@@ -38,7 +38,7 @@ unsafe fn show_inline(hwnd: HWND, target: &MenuTarget, extra: &[(u32, &str)], pt
         let cm: IContextMenu = target.context_menu(hwnd, desktop)?;
         let menu = CreatePopupMenu()?;
         let mut popup = crate::menu::Popup::new(menu.0);
-        cm.QueryContextMenu(menu, 0, 1, 0x7FFF, target.query_flags(shift)).ok()?;
+        query_shell_menu(&cm, menu, target.query_flags(shift))?;
         strip_system_zip(menu);
         if extra.iter().any(|&(id, _)| id == crate::MENU_PIN) { hide_shell_pins(&cm, menu); }
         insert_extra_items(menu, extra, target.extra_at_bottom());
@@ -94,8 +94,8 @@ fn wait_menu_event(done_ev: windows_sys::Win32::Foundation::HANDLE, ready: &std:
             // Keep the main window painting and responsive to DWM/SendMessage while QueryContextMenu runs off-thread.
             while PeekMessageW(&mut msg, std::ptr::null_mut(), WM_PAINT, WM_PAINT, PM_REMOVE) != 0 { DispatchMessageW(&msg); }
             while PeekMessageW(&mut msg, std::ptr::null_mut(), WM_TIMER, WM_TIMER, PM_REMOVE) != 0 { DispatchMessageW(&msg); }
-            while PeekMessageW(&mut msg, std::ptr::null_mut(), WM_KEYDOWN, WM_KEYDOWN, PM_REMOVE) != 0 {
-                if msg.wParam == 0x1B && !ready.load(Relaxed) {
+            while PeekMessageW(&mut msg, std::ptr::null_mut(), WM_KEYFIRST, WM_KEYLAST, PM_REMOVE) != 0 {
+                if msg.message == WM_KEYDOWN && msg.wParam == 0x1B && !ready.load(Relaxed) {
                     cancelled.store(true, Relaxed);
                     return false;
                 }
@@ -213,7 +213,7 @@ fn show_impl(h: *mut c_void, target: MenuTarget, extra: &[(u32, &str)], at: Opti
                 let cm: IContextMenu = target.context_menu(host, desktop)?;
                 let menu = CreatePopupMenu()?;
                 let popup = crate::menu::Popup::new(menu.0);
-                cm.QueryContextMenu(menu, 0, 1, 0x7FFF, target.query_flags(shift)).ok()?;
+                query_shell_menu(&cm, menu, target.query_flags(shift))?;
                 Ok((cm, popup, menu))
             })();
 
@@ -373,6 +373,45 @@ mod menu_hang_tests {
             windows_sys::Win32::Foundation::CloseHandle(ev);
         }
     }
+
+    #[test]
+    fn query_populated_keeps_partial_shell_menus_and_rejects_empty_failures() {
+        assert!(query_populated(S_OK, 0));
+        assert!(query_populated(HRESULT(0x0000_0070), 24));
+        assert!(query_populated(E_FAIL, 5));
+        assert!(!query_populated(E_FAIL, 0));
+        assert!(!query_populated(E_FAIL, -1));
+    }
+
+    #[test]
+    fn bat_file_context_menu_populates_shell_verbs() {
+        super::super::init();
+        let d = std::env::temp_dir().join(format!("rx-bat-menu-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let bat = d.join("Grammar Correct (2).bat");
+        std::fs::write(&bat, "@echo off\r\necho hi\r\n").unwrap();
+        unsafe {
+            let cm: IContextMenu = selection_ui(HWND::default(), std::slice::from_ref(&bat), false).unwrap();
+            let menu = CreatePopupMenu().unwrap();
+            let hr = cm.QueryContextMenu(menu, 0, 1, 0x7FFF, CMF_NORMAL);
+            let count = GetMenuItemCount(Some(menu));
+            let mut verbs = Vec::new();
+            for i in 0..count.max(0) {
+                let id = GetMenuItemID(menu, i);
+                if (1..=0x7FFF).contains(&id) {
+                    if let Some(v) = command_verb(&cm, id as i32) { verbs.push(v); }
+                }
+            }
+            let _ = DestroyMenu(menu);
+            let _ = std::fs::remove_dir_all(&d);
+            assert!(query_populated(hr, count));
+            assert!(count > 0);
+            assert!(verbs.iter().any(|v| v == "open"), "missing open verb: {verbs:?}");
+            assert!(verbs.iter().any(|v| v == "edit"), "missing edit verb: {verbs:?}");
+            assert!(verbs.iter().any(|v| v == "properties"), "missing properties verb: {verbs:?}");
+        }
+    }
 }
 
 #[cfg(test)]
@@ -411,7 +450,7 @@ mod first_layer_tests {
                 let cm:IContextMenu = ui(HWND::default(),&paths).unwrap();
                 let shell=CreatePopupMenu().unwrap();
                 let _guard=crate::menu::Popup::new(shell.0);
-                cm.QueryContextMenu(shell,0,1,0x7FFF,CMF_NORMAL).ok().unwrap();
+                query_shell_menu(&cm, shell, CMF_NORMAL).unwrap();
                 let short=CreatePopupMenu().unwrap();
                 let _short=crate::menu::Popup::new(short.0);
                 append_pinned(shell,short,&pinned_labels(None));

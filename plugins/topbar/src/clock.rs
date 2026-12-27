@@ -53,7 +53,7 @@ pub(super) fn week_rule() -> week::Rule {
     week::Rule { first_day: read(0x100C, 6).unwrap_or(0), first_week: read(0x100D, 2).unwrap_or(2) } // LOCALE_IFIRSTDAYOFWEEK, LOCALE_IFIRSTWEEKOFYEAR
 }
 
-pub(super) fn toggle_seconds(){
+pub(super) fn toggle_seconds() {
     if settings::clock_format::custom_time() && !pref("almanac.txt").is_some_and(|p|p.exists()) && !pref("r5-day.txt").is_some_and(|p|p.exists()) {
         return settings::clock_format::toggle_seconds();
     }
@@ -63,7 +63,8 @@ pub(super) fn toggle_seconds(){
             let _=std::fs::write(p,"");
         }else{let _=std::fs::remove_file(p);}
         ALMANAC.with_borrow_mut(|v|v.0=u64::MAX);
-        unsafe{repaint_if_changed(BAR.load(Relaxed) as HWND,true)};
+        clear_clock_prefs();
+        unsafe { repaint_if_changed(BAR.load(Relaxed) as HWND, true) };
     }
 }
 
@@ -148,12 +149,17 @@ pub(super) fn clock_offset_of(s: &str) -> Option<i32> {
     (-12..=14).contains(&n).then_some(n)
 }
 
-/// (fixed UTC offset in hours, forced 24-hour setting), re-read at most once a second so the files can be edited live.
+/// Invalidates the cached clock preferences so `clock_prefs()` re-reads immediately on settings/style changes.
+pub(super) fn clear_clock_prefs() {
+    CLOCK_CFG.with(|c| c.set((u64::MAX, c.get().1)));
+}
+
+/// (fixed UTC offset in hours, forced 24-hour setting), re-read at most every 10 s (or on WM_SETTINGCHANGE/style reload).
 pub(super) fn clock_prefs() -> (Option<i32>, Option<bool>) {
-    let sec = unsafe { GetTickCount64() / 1000 };
+    let slot = unsafe { GetTickCount64() / 10_000 };
     CLOCK_CFG.with(|c| {
         let (at, v) = c.get();
-        if at == sec {
+        if at == slot {
             return v;
         }
 
@@ -165,7 +171,7 @@ pub(super) fn clock_prefs() -> (Option<i32>, Option<bool>) {
             _ => Some(true),
         };
         let v = (off, h24);
-        c.set((sec, v));
+        c.set((slot, v));
         v
     })
 }
@@ -216,9 +222,11 @@ pub(super) unsafe fn refresh_discord() {
     let mut now = Vec::new();
     if opt(Opt::NoDiscordCount) == 0 {
         BTNS.with_borrow(|b| for &w in b.iter().flat_map(|b| &b.wins) {
-            let title = win_title(w);
-            if title.starts_with('(') && discord::is_discord(&exe_of(w)) {
-                if let Some(n) = discord::title_count(&title).filter(|&n| n > 0) { now.push((w, n)); }
+            if discord::is_discord(&exe_of(w)) {
+                let title = win_title(w);
+                if title.starts_with('(') {
+                    if let Some(n) = discord::title_count(&title).filter(|&n| n > 0) { now.push((w, n)); }
+                }
             }
         });
     }

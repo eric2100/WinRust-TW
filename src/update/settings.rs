@@ -102,6 +102,9 @@ fn save_update_choice(on: bool) -> Result<(), String> {
 
 /// Explicit consent applies to subsequent installations of this build as well.
 pub(crate) fn set_autoupdate(on: bool) -> Result<String, String> {
+    if on && !i18n::install::RELEASES_FIT_CPU {
+        return Err(i18n::install::no_release_for_cpu());
+    }
     save_update_choice(on)?;
     if on {
         enable()?;

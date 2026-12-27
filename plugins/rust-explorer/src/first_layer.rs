@@ -220,14 +220,14 @@ pub(crate) fn kind(paths: &[PathBuf]) -> u8 {
 
 fn available(path: &Path) -> Vec<String> {
     unsafe {
-        let Ok(cm) = ui::<IContextMenu>(HWND::default(), &[path.to_owned()]) else {
+        let Ok(cm) = selection_ui::<IContextMenu>(HWND::default(), &[path.to_owned()], crate::desk()) else {
             return vec![];
         };
         let Ok(m) = CreatePopupMenu() else {
             return vec![];
         };
         let _guard = menu::Popup::new(m.0);
-        if cm.QueryContextMenu(m, 0, 1, 0x7fff, CMF_NORMAL).is_err() {
+        if query_shell_menu(&cm, m, CMF_NORMAL).is_err() {
             return vec![];
         }
         strip_system_zip(m);

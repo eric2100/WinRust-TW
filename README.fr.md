@@ -152,7 +152,7 @@ Avec topbar, Win+R ouvre son mode Exécuter : historique, complétion de dossier
 <summary><b>rtaskmgr-win32</b> · Gestionnaire des tâches (Ctrl+Shift+Échap l’ouvre)</summary>
 <br>
 
-**Ce que cela change dans Windows :** `taskmgr.exe` y est redirigé (le fichier système reste intact). Installe aussi le nettoyeur **rs-du** (sa quarantaine de 30 jours est purgée en arrière-plan par la tâche horaire, et `--restore` / `--purge` sans lettre de lecteur couvrent tous les lecteurs). Les paramètres permettent aussi de désactiver la confirmation avant de terminer plusieurs processus ou une arborescence. La page **Vitesse** propose des options réversibles : profils Jeu / Travail, vidage du cache mémoire standby, blocage de Démarrer / widgets / Mobile connecté, `winget upgrade` hebdomadaire, exclusions Defender, NTFS plus rapide, hosts anti-pub, moins d’activité en arrière-plan (analyses planifiées de Defender en priorité basse comprises) et désactivation de VBS / intégrité de la mémoire (avec confirmation). **Démarrage** affiche aussi les tâches de connexion/démarrage et les services tiers ; **Ce qui ralentit** affiche DPC/interruptions, fenêtres figées, disque lent et temps de démarrage. La désinstallation rétablit tout.
+**Ce que cela change dans Windows :** `taskmgr.exe` y est redirigé (le fichier système reste intact). Installe aussi le nettoyeur **rs-du** (sa quarantaine de 30 jours est purgée en arrière-plan par la tâche horaire, et `--restore` / `--purge` sans lettre de lecteur couvrent tous les lecteurs). Les paramètres permettent aussi de désactiver la confirmation avant de terminer plusieurs processus ou une arborescence. La page **Vitesse** propose des options réversibles : profils Jeu / Travail, vidage du cache mémoire standby, programmes réduits en mode efficacité tant que topbar tourne, blocage de Démarrer / widgets / Mobile connecté, `winget upgrade` hebdomadaire, exclusions Defender, NTFS plus rapide, hosts anti-pub, moins d’activité en arrière-plan (analyses planifiées de Defender en priorité basse comprises) et désactivation de VBS / intégrité de la mémoire (avec confirmation). **Démarrage** affiche aussi les tâches de connexion/démarrage et les services tiers ; **Ce qui ralentit** affiche DPC/interruptions, fenêtres figées, disque lent et temps de démarrage. La désinstallation rétablit tout.
 
 </details>
 
@@ -216,6 +216,8 @@ Gestion des disques ne formate, redimensionne, crée ou supprime que les volumes
 
 Paramètres en Rust : affichage (résolution, fréquence), son (volume), plan d’alimentation et espace disque, volume par application et choix de périphérique, éclairage nocturne, réglages **Topbar** (si `topbar` est installé), disposition des écrans par glisser-déposer, cartes réseau, Wi-Fi sur chaque adaptateur (mot de passe ou 802.1X), VPN et proxy, point d’accès mobile (nom, mot de passe), Bluetooth, applications, Windows Update, nettoyage du disque, thème, aperçu des raccourcis, À propos. La page **Menu contextuel** désactive de façon réversible les ajouts de programmes (effet au redémarrage du gestionnaire de fichiers). Transfert Bluetooth, données reçues/envoyées par adaptateur, applications avec taille et date d’installation. La page **Sécurité** indique l’état de l’antivirus et du pare-feu, lance une analyse rapide, complète ou d’un dossier, met à jour les définitions et liste les détections récentes ainsi que l’état de SmartScreen, de l’intégrité de la mémoire, du démarrage sécurisé et du TPM ; la désactivation de la protection ouvre la fenêtre de Windows. **Fonds animés :** la page Personnalisation liste vos vidéos abonnées dans Wallpaper Engine et en joue une derrière les icônes (par écran, avec volume, vitesse, remplir ou ajuster, pause en jeu et en plein écran) ; les scènes et les fonds web ne sont pas joués. Vos propres vidéos aussi (**Ajouter une vidéo…**).
 
+**Terminal au style WinRust :** un interrupteur dans Personnalisation donne à cmd et PowerShell, dans Windows Terminal, les couleurs de votre style et cmd s’ouvre avec le logo et un résumé du système (via sa valeur AutoRun ; désactiver l’interrupteur la retire).
+
 **Ce que cela change dans Windows :** Aucun changement hormis le fichier et un raccourci. Win+I et les menus de la barre ouvrent cette fenêtre plutôt que Paramètres Windows (quelques pages rares ouvrent encore celles du système).
 
 </details>
@@ -242,9 +244,9 @@ Paramètres des raccourcis (`WinRust Shortcuts` dans le menu Démarrer) : affich
 <summary><b>purge</b> · Supprime les applications préinstallées comme Tiny11 · <b>IRRÉVERSIBLE, sans annulation</b></summary>
 <br>
 
-Supprime les applications préinstallées comme Tiny11 : Clipchamp, News, Weather, superpositions Xbox, Teams, Cortana, Widgets, Skype et autres, ainsi que les tâches de télémétrie.
+Supprime les applications préinstallées comme Tiny11 : Clipchamp, News, Weather, superpositions Xbox, Cortana, Widgets, Skype et autres, ainsi que les tâches de télémétrie.
 
-**Ce que cela change dans Windows :** **IRRÉVERSIBLE, sans annulation.** Applications retirées pour tous les utilisateurs et de l’image ; Store, Paramètres, Démarrer et runtimes conservés. Lancez d’abord `purge.exe` : il ne fait qu’afficher la liste. **Ligne de commande uniquement :** `install purge --yes` (OneDrive et Edge : `purge.exe --apply --onedrive --edge`).
+**Ce que cela change dans Windows :** **IRRÉVERSIBLE, sans annulation.** Applications retirées pour tous les utilisateurs et de l’image ; Store, Paramètres, Démarrer et runtimes conservés. Lancez d’abord `purge.exe` : il ne fait qu’afficher la liste. **Ligne de commande uniquement :** `install purge --yes` (OneDrive, Edge et les applications d’usage courant comme Outlook et Teams : `purge.exe --apply --onedrive --edge --all`).
 
 </details>
 

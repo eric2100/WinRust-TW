@@ -1,5 +1,5 @@
 //! Look for missing per-volume index tasks off the UI thread. No pipe connection or scan.
-use crate::common::{drive_letters, pipe_name, is_fixed_ntfs};
+use crate::common::{DRIVE_FIXED, drive_letters, pipe_name, volume_fs};
 use windows::Win32::Foundation::RPC_E_CHANGED_MODE;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::TaskScheduler::{ITaskFolder, ITaskService, TaskScheduler};
@@ -7,7 +7,7 @@ use windows::Win32::System::Variant::VARIANT;
 use windows::core::{BSTR, HRESULT, Result};
 use windows_sys::Win32::{
     Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, GetLastError},
-    Storage::FileSystem::{GetVolumeNameForVolumeMountPointW, QueryDosDeviceW},
+    Storage::FileSystem::{GetDriveTypeW, GetVolumeNameForVolumeMountPointW, QueryDosDeviceW},
     System::Pipes::WaitNamedPipeW,
 };
 use winrust_common::search::{Exclude, exclude_file, parse_excludes};
@@ -59,7 +59,9 @@ fn supported(d: char) -> bool {
     let path = [d as u16, b':' as u16, b'\\' as u16, 0];
     let mut guid = [0u16; 64];
     unsafe {
-        is_fixed_ntfs(d) && GetVolumeNameForVolumeMountPointW(path.as_ptr(), guid.as_mut_ptr(), guid.len() as u32) != 0
+        GetDriveTypeW(path.as_ptr()) == DRIVE_FIXED
+            && matches!(volume_fs(d), Ok(Some(_)))
+            && GetVolumeNameForVolumeMountPointW(path.as_ptr(), guid.as_mut_ptr(), guid.len() as u32) != 0
     }
 }
 

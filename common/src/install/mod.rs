@@ -82,14 +82,25 @@ pub fn installed_version() -> Option<String> {
     installed_version_in(&home(), arp.as_deref())
 }
 
+/// Whether official GitHub releases ship native binaries for `arch` (`std::env::consts::ARCH`).
+pub const fn releases_fit_arch(arch: &str) -> bool {
+    matches!(arch.as_bytes(), b"x86_64")
+}
+
+/// Whether automatic updates are enabled given CPU release support and the `AutoUpdate` registry DWORD.
+/// Official releases are x64-only, so non-x64 builds keep automatic updates off and never enable the task.
+pub const fn autoupdate_enabled_for(releases_fit_cpu: bool, reg_value: Option<u32>) -> bool {
+    releases_fit_cpu && !matches!(reg_value, Some(0))
+}
+
 /// An official installation's AutoUpdate=1 is not consent to replace a custom build.
 pub const TW_OPT_IN: &str = "ZhTwAutoUpdate";
 pub fn autoupdate_enabled() -> bool {
-    updates_allowed(crate::reg::get_dword(ARP_KEY, "AutoUpdate"), crate::reg::get_dword(ARP_KEY, TW_OPT_IN))
+    updates_allowed(RELEASES_FIT_CPU, crate::reg::get_dword(ARP_KEY, "AutoUpdate"), crate::reg::get_dword(ARP_KEY, TW_OPT_IN))
 }
 
-fn updates_allowed(value: Option<u32>, opt_in: Option<u32>) -> bool {
-    value == Some(1) && opt_in == Some(1)
+fn updates_allowed(fits: bool, value: Option<u32>, opt_in: Option<u32>) -> bool {
+    autoupdate_enabled_for(fits, value) && value == Some(1) && opt_in == Some(1)
 }
 
 /// Only a fresh installation uses the new defaults. Older builds stored "follow Windows"
@@ -218,7 +229,8 @@ mod tests {
     fn package_update_preferences() {
         for value in [None, Some(0), Some(1), Some(2)] {
             for opt_in in [None, Some(0), Some(1), Some(2)] {
-                assert_eq!(updates_allowed(value, opt_in), value == Some(1) && opt_in == Some(1), "{value:?}, {opt_in:?}");
+                assert!(!updates_allowed(false, value, opt_in));
+                assert_eq!(updates_allowed(true, value, opt_in), value == Some(1) && opt_in == Some(1), "{value:?}, {opt_in:?}");
             }
         }
     }
@@ -406,6 +418,23 @@ mod tests {
         // A later invalid latest= line clears an earlier valid one.
         let (_, latest, _) = parse_update_state("latest=v0.9.0\nlatest=v9.9.9 --lang=en\n");
         assert_eq!(latest, None);
+    }
+
+    #[test]
+    fn autoupdate_policy_disables_scheduled_updates_on_non_x64_builds() {
+        assert!(releases_fit_arch("x86_64"));
+        assert!(!releases_fit_arch("aarch64"));
+        assert!(!releases_fit_arch("x86"));
+
+        // x64: enabled by default (missing or non-zero), disabled only when registry is 0.
+        assert!(autoupdate_enabled_for(true, None));
+        assert!(autoupdate_enabled_for(true, Some(1)));
+        assert!(!autoupdate_enabled_for(true, Some(0)));
+
+        // ARM64 / non-x64: always disabled regardless of registry state so x64 releases cannot overwrite native binaries.
+        assert!(!autoupdate_enabled_for(false, None));
+        assert!(!autoupdate_enabled_for(false, Some(1)));
+        assert!(!autoupdate_enabled_for(false, Some(0)));
     }
 }
 

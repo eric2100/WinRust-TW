@@ -236,6 +236,8 @@ IFEO üzerinden Not Defteri, Hesap Makinesi, regedit, Olay Görüntüleyicisi, A
 
 Rust ile yazılmış Ayarlar uygulaması şu seçenekleri sunar.
 
+**WinRust görünümlü terminal:** Kişiselleştirme sayfasındaki anahtar, Windows Terminal’de cmd ve PowerShell’e stilinizin renklerini verir ve cmd açılınca logo ile sistem özeti gösterilir (AutoRun değeriyle; anahtarı kapatmak onu kaldırır).
+
 - Çözünürlük, yenileme hızı, gece ışığı, ekranları sürükleyerek düzenleme, ses düzeyi, uygulama başına ses ve cihaz seçimi, güç planı, sürücü alanı ve (`topbar` kuruluysa) **Topbar** ayarları.
 - Ağ bağdaştırıcıları, her bağdaştırıcı için Wi-Fi (parola veya 802.1X), VPN, ara sunucu, mobil etkin nokta adı ve parolası, Bluetooth ve Bluetooth ile dosya aktarımı. Her bağdaştırıcının aldığı ve gönderdiği veri miktarı da gösterilir.
 - Boyut ve yükleme tarihiyle uygulamalar, Windows Update, disk temizleme, tema, kısayolların özeti ve Hakkında sayfası.
@@ -257,9 +259,9 @@ Telemetriyi ve ilgili zamanlanmış görevleri, tanılamayı, Copilot’u, Recal
 
 ### purge
 
-Tiny11 gibi Clipchamp, Haberler, Hava Durumu, Xbox ekran katmanları, Teams, Cortana, Pencere Öğeleri, Skype ve benzeri önceden yüklenmiş uygulamaları ve telemetri görevlerini kaldırır.
+Tiny11 gibi Clipchamp, Haberler, Hava Durumu, Xbox ekran katmanları, Cortana, Pencere Öğeleri, Skype ve benzeri önceden yüklenmiş uygulamaları ve telemetri görevlerini kaldırır.
 
-**Bu işlem geri alınamaz.** Uygulamalar tüm kullanıcı hesaplarından ve Windows kalıbından kaldırılır. Store, Ayarlar, Başlat ve çalışma zamanları korunur. Önce `purge.exe` çalıştırın. Parametresiz çalıştırıldığında yalnızca liste gösterir. Yalnızca komut satırından `install purge --yes` ile kullanılabilir. OneDrive ve Edge için komut `purge.exe --apply --onedrive --edge` şeklindedir.
+**Bu işlem geri alınamaz.** Uygulamalar tüm kullanıcı hesaplarından ve Windows kalıbından kaldırılır. Store, Ayarlar, Başlat ve çalışma zamanları korunur. Önce `purge.exe` çalıştırın. Parametresiz çalıştırıldığında yalnızca liste gösterir. Yalnızca komut satırından `install purge --yes` ile kullanılabilir. OneDrive, Edge ve Outlook, Teams gibi sık kullanılan uygulamalar için komut `purge.exe --apply --onedrive --edge --all` şeklindedir.
 
 ### Masaüstü menüleri
 
