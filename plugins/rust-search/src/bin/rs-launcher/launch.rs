@@ -1,5 +1,12 @@
 use crate::*;
 
+/// Packaged overlay apps (such as Xbox Game Bar) auto-dismiss if a topmost launcher window finishes
+/// fading out and hides itself after activation (#3194).
+pub(crate) fn is_overlay_app(p: &str) -> bool {
+    winrust_common::apps::id_of(p)
+        .is_some_and(|id| id.to_ascii_lowercase().starts_with("microsoft.xboxgamingoverlay_"))
+}
+
 pub(crate) unsafe fn open(h: HWND, reveal: bool) {
     if st(|s| s.run) {
         let Some(line) = st(|s| s.results.get(s.sel).cloned()) else { return };
@@ -8,12 +15,18 @@ pub(crate) unsafe fn open(h: HWND, reveal: bool) {
     let Some(p) = st(|s| if s.rename.is_some() { None } else { s.results.get(s.sel).cloned() }) else { return };
     AllowSetForegroundWindow(u32::MAX); // while we are still in front: what opens may come to the front (#272)
     hide(h);
+    if is_overlay_app(&p) {
+        st(|s| s.alpha = 0.0);
+        ShowWindow(h, SW_HIDE);
+        KillTimer(h, T_ANIM);
+        KillTimer(h, T_CARET);
+    }
     if let Some((.., act)) = quick::split(&p) {
         return quick_act(h, act);
     }
     if !reveal && let Some(name) = winrust_common::apps::usage_name(&p, winrust_common::apps::name_of) {
         // an app started from here counts like one started from Start: both rank by it
-        std::thread::spawn(move || winrust_common::usage::bump(&name));
+        crate::reload::worker(move || winrust_common::usage::bump(&name));
     }
     if winrust_common::apps::id_of(&p).is_some() {
         return open_path(p); // no file: nothing to show in a folder, nothing for the recent files
@@ -29,7 +42,7 @@ pub(crate) unsafe fn open(h: HWND, reveal: bool) {
 /// Opens a search result. Without Explorer as the shell its folder verb hung for 30 s and ended in "class not registered"
 /// (#255): folders go to rust-explorer, the rest off the UI thread.
 pub(crate) fn open_path(p: String) {
-    std::thread::spawn(move || launch_row(p));
+    crate::reload::worker(move || launch_row(p));
 }
 
 /// RAII guard for a COM STA apartment on a worker thread: balances `CoInitializeEx` with
@@ -113,7 +126,7 @@ pub(crate) unsafe fn start_cmd(file: String, args: String, admin: bool, line: Op
         use winrust_common::files::{Target, windows_explorer};
         // A bare Explorer command is still available for starting the Windows shell.
         let target = if windows_explorer(&file) && !args.is_empty() { Target::explorer_args(&args) }
-            else if args.is_empty() { Target::directory(&file) }
+            else if args.is_empty() && run::has_path(&file) { Target::directory(&file) }
             else { None };
         if let Some(target) = target {
             return target.launch(&rx, false);
@@ -137,7 +150,7 @@ pub(crate) unsafe fn start_cmd(file: String, args: String, admin: bool, line: Op
     } else if error != ERROR_CANCELLED {
         if let Some(line) = line.filter(|_| error == ERROR_FILE_NOT_FOUND) {
             let line = line.to_string();
-            std::thread::spawn(move || {
+            crate::reload::worker(move || {
                 if run::app_row(&line, &winrust_common::apps::catalog()).is_some_and(launch_row) {
                     run::remember(&line);
                 } else {
@@ -152,7 +165,7 @@ pub(crate) unsafe fn start_cmd(file: String, args: String, admin: bool, line: Op
 }
 
 pub(crate) fn not_found(file: &str) {
-    note(&winrust_common::tf!("Не удалось найти «{}». Проверьте имя и попробуйте ещё раз.", "Windows cannot find '{}'. Make sure you typed the name correctly, and then try again.", ja: "Windows が '{}' を見つけられません。名前が正しいか確認して、もう一度お試しください。", pt: "O Windows não encontrou '{}'. Verifique se digitou o nome corretamente e tente novamente.", zh: "Windows 找不到“{}”。请检查名称拼写是否正确，然后重试。", es: "Windows no encuentra «{}». Asegúrate de que escribiste bien el nombre y vuelve a intentarlo.", de: "Windows kann „{}“ nicht finden. Stellen Sie sicher, dass Sie den Namen richtig eingegeben haben, und versuchen Sie es erneut.", fr: "Windows ne trouve pas « {} ». Vérifiez que le nom est correct, puis réessayez.", tr: "Windows '{}' öğesini bulamıyor. Adı doğru yazdığınızdan emin olup tekrar deneyin.", tw: "Windows 找不到「{}」。請確定您輸入的名稱正確，然後再試一次。", uk: "Не вдалося знайти «{}». Перевірте ім'я та спробуйте ще раз.", ar: "لا يستطيع Windows العثور على '{}'. تأكد من كتابة الاسم بصورة صحيحة، ثم حاول مرة أخرى.", file), MB_ICONERROR);
+    note(&winrust_common::tf!("Не удалось найти «{}». Проверьте имя и попробуйте ещё раз.", "Windows cannot find '{}'. Make sure you typed the name correctly, and then try again.", ja: "Windows が '{}' を見つけられません。名前が正しいか確認して、もう一度お試しください。", pt: "O Windows não encontrou '{}'. Verifique se digitou o nome corretamente e tente novamente.", zh: "Windows 找不到“{}”。请检查名称拼写是否正确，然后重试。", es: "Windows no encuentra «{}». Asegúrate de que escribiste bien el nombre y vuelve a intentarlo.", de: "Windows kann „{}“ nicht finden. Stellen Sie sicher, dass Sie den Namen richtig eingegeben haben, und versuchen Sie es erneut.", fr: "Windows ne trouve pas « {} ». Vérifiez que le nom est correct, puis réessayez.", tr: "Windows '{}' öğesini bulamıyor. Adı doğru yazdığınızdan emin olup tekrar deneyin.", tw: "Windows 找不到「{}」。請確定您輸入的名稱正確，然後再試一次。", uk: "Не вдалося знайти «{}». Перевірте ім'я та спробуйте ще раз.", ar: "لا يستطيع Windows العثور على '{}'. تأكد من كتابة الاسم بصورة صحيحة، ثم حاول مرة أخرى.", pl: "System Windows nie może odnaleźć „{}”. Upewnij się, że nazwa została wpisana poprawnie, i spróbuj ponownie.", file), MB_ICONERROR);
 }
 
 // What the moderator signed: file → SHA-256 of the checked copy (filled by store_catalog, read when installing).
@@ -160,6 +173,14 @@ pub(crate) fn not_found(file: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn overlay_app_detects_xbox_game_bar_only() {
+        assert!(is_overlay_app(r"shell:AppsFolder\Microsoft.XboxGamingOverlay_8wekyb3d8bbwe!App"));
+        assert!(is_overlay_app(r"SHELL:APPSFOLDER\microsoft.xboxgamingoverlay_8wekyb3d8bbwe!app"));
+        assert!(!is_overlay_app(r"shell:AppsFolder\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"));
+        assert!(!is_overlay_app(r"C:\Windows\notepad.exe"));
+    }
 
     #[test]
     fn com_sta_guard_uninit_decision_matches_hresult() {

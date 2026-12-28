@@ -8,7 +8,7 @@ thread_local! {
     static NOFG_HOOK: Cell<HHOOK> = const { Cell::new(null_mut()) };
 }
 
-unsafe fn point_in_window(w: HWND, pt: POINT) -> bool {
+pub(super) unsafe fn point_in_window(w: HWND, pt: POINT) -> bool {
     if w.is_null() || IsWindowVisible(w) == 0 {
         return false;
     }
@@ -20,7 +20,7 @@ unsafe fn point_in_window(w: HWND, pt: POINT) -> bool {
     ok && pt.x >= r.left && pt.x < r.right && pt.y >= r.top && pt.y < r.bottom
 }
 
-unsafe fn point_in_any_bar(pt: POINT) -> bool {
+pub(super) unsafe fn point_in_any_bar(pt: POINT) -> bool {
     point_in_window(BAR.load(Relaxed) as HWND, pt)
         || crate::second::bars().into_iter().any(|(b, _)| point_in_window(b, pt))
 }
@@ -74,7 +74,7 @@ pub(crate) unsafe fn on_external_foreground() {
     if hw.is_null() || GetForegroundWindow() == hw {
         return;
     }
-    if !defer_close_for_drag(hw, k) {
+    if !defer_close_for_drag(hw, k) && !own_click::holds(hw) {
         close();
     }
 }
@@ -87,21 +87,61 @@ pub(super) unsafe extern "system" fn proc(hw: HWND, msg: u32, wp: WPARAM, lp: LP
     r
 }
 
+/// The window of the panel or menu that is open.
+pub(crate) fn open_window() -> Option<HWND> {
+    FLY.get().map(|_| FH.get()).filter(|w| !w.is_null())
+}
+
 unsafe fn proc_at(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if msg == WM_TIMER && wp == 3 {
         anim_step(hw); // also for the fading-out ghost window
         return 0;
     }
     if msg == windows_sys::Win32::UI::WindowsAndMessaging::WM_NCDESTROY {
-        if hw == FH.get() || FH.get().is_null() {
+        if hw == FH.get() {
+            FH.set(null_mut()); RECLAIM_TRIES.set(0);
+            START_HW.store(0, Release); READ_TARGET.store(0, Relaxed);
+            match FLY.replace(None) {
+                Some(Kind::Start) => start_changed(),
+                Some(Kind::Menu) => { MPICK.take(); MBACK.take(); }
+                Some(Kind::Mixer) => mixer::on_close(),
+                _ => {}
+            }
             unfocused_unwatch();
+        } else if FH.get().is_null() {
+            unfocused_unwatch();
+        }
+        if FLY_HW.load(Acquire) == hw as isize {
+            FLY_HW.store(0, Release);
+        }
+        if GHOST.get().0 == hw {
+            GHOST.set((null_mut(), 0, (0, 0)));
         }
         return DefWindowProcW(hw, msg, wp, lp);
     }
+    let zombie_dismiss = matches!(msg, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_KEYDOWN | FLY_DISMISS)
+        || (msg == WM_ACTIVATE && wp & 0xffff == 0);
     if hw != FH.get() {
+        if hw != REPLACING.get() && IsWindowVisible(hw) != 0 && zombie_dismiss {
+            if hw == GHOST.get().0 {
+                if !should_fade_out(crate::mac(), winrust_common::motion::enabled()) {
+                    kill_ghost();
+                }
+            } else {
+                crate::liquid::forget(hw);
+                DestroyWindow(hw);
+            }
+            return 0;
+        }
         return DefWindowProcW(hw, msg, wp, lp); // ghost or a window still being created
     }
-    let Some(k) = FLY.get() else { return DefWindowProcW(hw, msg, wp, lp) };
+    let Some(k) = FLY.get() else {
+        if IsWindowVisible(hw) != 0 && zombie_dismiss {
+            close_now();
+            return 0;
+        }
+        return DefWindowProcW(hw, msg, wp, lp);
+    };
     if ((k == Kind::Start && GROUP_RENAME.with_borrow(|r| r.is_none())) || (k == Kind::Cal && cal_reminders_on()))
         && let Some(result) = ime::message(hw, msg, wp, lp)
     {
@@ -126,7 +166,7 @@ unsafe fn proc_at(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         RADIOS_CHANGED if matches!(k, Kind::Quick | Kind::Bt | Kind::Wifi) => {
             if crate::quick::take_radio_denied() {
                 // the radio refused the switch, it was not lost: say so and show the page that holds the setting
-                NOTE.set(t!("Windows не разрешает приложениям управлять радио, открываю параметры", "Windows does not let apps control radios, opening Settings", ar: "لا يسمح Windows للتطبيقات بالتحكم في أجهزة الراديو، جارٍ فتح الإعدادات", ja: "Windows がアプリによる無線の操作を許可していません。設定を開きます", pt: "O Windows não permite que aplicativos controlem os rádios, abrindo as Configurações", zh: "Windows 不允许应用控制无线电，正在打开设置", es: "Windows no permite que las aplicaciones controlen las radios; abriendo Configuración", de: "Windows lässt Apps die Funkgeräte nicht steuern, Einstellungen werden geöffnet", fr: "Windows n’autorise pas les applications à contrôler les radios, ouverture des Paramètres", tr: "Windows uygulamaların telsizleri denetlemesine izin vermiyor, Ayarlar açılıyor", tw: "Windows 不允許應用程式控制無線電，正在開啟設定", uk: "Windows не дозволяє програмам керувати радіомодулями, відкриваю параметри").into());
+                NOTE.set(t!("Windows не разрешает приложениям управлять радио, открываю параметры", "Windows does not let apps control radios, opening Settings", ar: "لا يسمح Windows للتطبيقات بالتحكم في أجهزة الراديو، جارٍ فتح الإعدادات", ja: "Windows がアプリによる無線の操作を許可していません。設定を開きます", pt: "O Windows não permite que aplicativos controlem os rádios, abrindo as Configurações", zh: "Windows 不允许应用控制无线电，正在打开设置", es: "Windows no permite que las aplicaciones controlen las radios; abriendo Configuración", de: "Windows lässt Apps Funkverbindungen nicht steuern, Einstellungen werden geöffnet", fr: "Windows n’autorise pas les applications à contrôler les radios, ouverture des Paramètres", tr: "Windows uygulamaların telsizleri denetlemesine izin vermiyor, Ayarlar açılıyor", tw: "Windows 不允許應用程式控制無線電，正在開啟設定", uk: "Windows не дозволяє програмам керувати радіомодулями, відкриваю параметри", pl: "Windows nie pozwala aplikacjom sterować modułami radiowymi, otwieranie Ustawień").into());
                 open(&wide("ms-settings:privacy-radios"));
                 close();
                 return 0;
@@ -169,9 +209,10 @@ unsafe fn proc_at(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         WM_ACTIVATE if wp & 0xffff == 0 && !PREVIEW.load(Relaxed) => {
             // A file drag that began elsewhere (desktop icon, folder window) deactivates this panel with the button still
             // down: keep Start open so the drop can land on it, and close once the button is up (timer 6).
-            if defer_close_for_drag(hw, k) {
+            if defer_close_for_drag(hw, k) || own_click::holds(hw) {
                 return 0;
-            } else if crate::run::suppressing_stock_start()
+            } else if k == Kind::Start
+                && crate::run::suppressing_stock_start()
                 && (crate::run::is_stock_start(GetForegroundWindow()) || now_ms().saturating_sub(T0.get()) < 200)
             {
                 RECLAIM_TRIES.set(8);
@@ -222,18 +263,11 @@ unsafe fn proc_at(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 if changed { hover_calendar(hw); }
                 if !changed && !cal_clock_on() { return 0; }
             }
-            if k == Kind::Quick {
-                QUICK_READ.with_borrow_mut(ReadSlot::request);
-            }
-            if k == Kind::Wifi && PASS.with_borrow(|p| p.is_none()) {
-                NET_READ.with_borrow_mut(ReadSlot::request);
-            }
-            if k == Kind::Bt {
-                BT_READ.with_borrow_mut(ReadSlot::request);
-            }
-            if matches!(k, Kind::Quick | Kind::Wifi | Kind::Bt) {
-                deliver_reads(hw, k);
-            }
+            if k == Kind::Quick { QUICK_READ.with_borrow_mut(ReadSlot::request); }
+            if k == Kind::Wifi && PASS.with_borrow(|p| p.is_none()) { NET_READ.with_borrow_mut(ReadSlot::request); }
+            if k == Kind::Bt { BT_READ.with_borrow_mut(ReadSlot::request); }
+            if k == Kind::Mixer { mixer::request_read(); }
+            if matches!(k, Kind::Quick | Kind::Wifi | Kind::Bt | Kind::Mixer) { deliver_reads(hw, k); }
             InvalidateRect(hw, null(), 0);
         }
         WM_MOUSELEAVE if k == Kind::Start => start_bar::left(hw),
@@ -242,10 +276,15 @@ unsafe fn proc_at(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             cancel_pin_drag(false);
             start_bar::forget();
             TILE_GRAB.set(None); // the button came up elsewhere: the tile must not stay stuck to the pointer
+            DRAG.set(0);
+            mixer::cancel_drag();
             InvalidateRect(hw, null(), 0);
         }
         WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_RBUTTONUP | WM_MBUTTONUP | WM_LBUTTONUP | WM_MOUSEWHEEL
             | winrust_common::touch::WM_GESTURENOTIFY | winrust_common::touch::WM_GESTURE => {
+            if matches!(msg, WM_LBUTTONDOWN | WM_LBUTTONUP) {
+                crate::here::pressed(hw);
+            }
             return wnd_mouse::on_mouse(hw, msg, wp, lp, k, x, y);
         }
         WM_KEYDOWN | WM_CHAR => {

@@ -10,6 +10,7 @@ mod engine;
 mod manifest;
 mod schedule;
 mod swap;
+pub(crate) use swap::target_files;
 use engine::{ReleaseConfig, ReleaseTransport, apply_targets, check_release, combine_outcomes, available_version, needs_update, place_own};
 use i18n::install::{ARP_KEY as ARP, autoupdate_enabled, home, self_exe, version_file};
 use manifest::{marker_outdated, sha256_hex, ver};
@@ -21,6 +22,8 @@ const TASK: &str = "WinRust-update";
 const UPDATER_LNK: &str = "WinRust Updater";
 
 mod apply;
+mod reload;
+pub(crate) use reload::interactive_reload;
 mod locks;
 mod settings;
 mod release_targets;
@@ -36,7 +39,7 @@ use watch::*;
 
 pub(crate) use apply::{autoupdate, autoupdate_apply};
 pub(crate) use settings::{
-    manual_check, probe_latest, set_autoupdate, set_notify_only, sync_updater_presence,
+    manual_check, probe_latest, set_auto_reload, set_autoupdate, set_notify_only, sync_updater_presence,
     tracked_version, updater_sync,
 };
 pub(crate) use release_targets::StaleCheck;

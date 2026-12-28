@@ -1,4 +1,4 @@
-//! Shared UI row, command, action, prompt, theme, and geometry types for rust-settings.
+//! Shared UI row, command, action, prompt, and geometry types for rust-settings.
 
 use crate::{audio, bright, ext, live, menu, net, overview, power, sidebar, wifi};
 use windows_sys::Win32::Foundation::RECT;
@@ -11,8 +11,8 @@ pub(crate) enum Row {
     Progress(String, u8),
     /// A click does `Op`; the value shown is read live.
     Cycle(String, fn() -> String, Op),
-    /// The volume of the speakers, the microphone or one app, or the display's brightness.
-    Slider(String, Dial),
+    /// Volume (speakers, microphone, one app) or brightness; an app slider also has its icon (file, index).
+    Slider(String, Dial, Option<(String, i32)>),
     /// A row that does `Cmd` on a click; the value is shown dim on the right.
     Item(String, String, Cmd),
     /// One of the four slots of the display-arrangement picture; every slot draws its own quarter of it.
@@ -32,8 +32,8 @@ pub(crate) enum Row {
     Menu(menu::Entry),
     /// A compact, indented detail line under an expanded right-click menu entry.
     Detail(menu::Detail),
-    /// An optional Windows update (id, title, picked): its switch picks it for "Install selected".
-    Optional(String, String, bool),
+    /// An optional Windows update, or all of them (command, title, picked): its switch picks it for "Install selected".
+    Optional(Cmd, String, bool),
     /// One row of the style gallery; like `Arrange`, every row draws its part of a two-row line of cards.
     Styles(u8), Walls(Vec<live::Video>, u8), // Walls: a line of wallpaper thumbnails, in two rows like Styles
     /// The colour circles, over two rows.
@@ -93,12 +93,12 @@ pub(crate) enum Op {
     Orient,
     Scale,
     Hdr,
+    AdaptiveBrightness,
     Monitor,  // which display the rows below act on
     Topology, // extend / duplicate / one screen only
     Primary,  // make the selected display the main one
     BarHere,  // the topbar's taskbar on the selected display (not the main one)
-    Screen,
-    Sleep,
+    Screen, Sleep,
     Lid { battery: bool, actions: power::LidActions },
     SaverAt, // the battery level at which Windows turns energy saver on
     Plan,
@@ -120,12 +120,16 @@ pub(crate) enum Op {
     HotName, // asks for the hotspot's network name
     HotPass, // asks for the hotspot's password
     UiLang, // the language of every WinRust program
+    MiniButton,
     Look(u8), Aurora, Terminal, // WinRust look settings (look.rs), the Aurora backdrop toggle (glass/back.rs), the WinRust look in Windows Terminal
+    Appearance(crate::look::Appearance),
+    Gallery, // show or hide the standard WinRust styles below this row
     BarOpt(u8), // a %APPDATA% choice of topbar, see topbar_opts
-    BarFlag(u8), // a %APPDATA% toggle of topbar, see topbar_opts
+    BarFlag(u8), StartList, StartGroups, // topbar flag; Start list and letter groups
     WinRustAutoUpdate, // turns WinRust's scheduled auto-update on/off
+    WinRustAutoReload,
     WinRustNotifyOnly, // switch between silent auto-install and notify-before-install
-    PictureScreen, LiveScreen, // which display "Choose a picture…" and the video rows act on
+    PictureScreen, PictureFit, LiveScreen, // which display "Choose a picture…", its fit mode, and the video rows act on
     LiveVolume,
     LiveSpeed,
     LiveFit,
@@ -137,7 +141,7 @@ pub(crate) enum Op {
 }
 
 /// The languages the drop-down offers, in the order it shows them.
-pub(crate) const LANGS: [winrust_common::Lang; 14] = [winrust_common::Lang::En, winrust_common::Lang::Ru, winrust_common::Lang::Ja, winrust_common::Lang::Pt, winrust_common::Lang::Zh, winrust_common::Lang::Cs, winrust_common::Lang::Es, winrust_common::Lang::De, winrust_common::Lang::Fr, winrust_common::Lang::Tr, winrust_common::Lang::ZhTw, winrust_common::Lang::Ko, winrust_common::Lang::Uk, winrust_common::Lang::Ar];
+pub(crate) const LANGS: [winrust_common::Lang; 15] = [winrust_common::Lang::En, winrust_common::Lang::Ru, winrust_common::Lang::Ja, winrust_common::Lang::Pt, winrust_common::Lang::Zh, winrust_common::Lang::Cs, winrust_common::Lang::Es, winrust_common::Lang::De, winrust_common::Lang::Fr, winrust_common::Lang::Tr, winrust_common::Lang::ZhTw, winrust_common::Lang::Ko, winrust_common::Lang::Uk, winrust_common::Lang::Ar, winrust_common::Lang::Pl];
 
 #[derive(Clone)]
 pub(crate) enum Cmd {
@@ -156,13 +160,14 @@ pub(crate) enum Cmd {
     Uninstall(String, Option<(String, i32)>),
     BtPair(String),
     BtDevice(String), // a paired device: click connects, right click offers to remove it
-    BtScan,
+    BtScan, Portal,
     AppsSort,
     BtFiles(&'static str), // fsquirt.exe -send / -receive
     Check,
     Install,
     InstallPicked,
     PickUpdate(String),
+    PickAllUpdates, InstallAll, // every optional update; everything that waits
     Wallpaper, LockWallpaper, LockFromDesktop,
     /// Opens a site with free wallpapers in the browser.
     WallpaperSite(&'static str),
@@ -186,9 +191,7 @@ pub(crate) enum Cmd {
     /// Defender's command line tool with these arguments.
     Defender(&'static [&'static str]),
     /// Opens a Windows Security (`windowsdefender://`) page directly.
-    DefenderUri(&'static str),
-    /// Opens Windows Settings' Themes page (its desktop icon settings link lives there too).
-    ThemesPage,
+    DefenderUri(&'static str), ThemesPage, // Themes: Windows Settings' Themes page
     /// Asks for a folder and scans it.
     ScanFolder,
     /// Takes this file out of quarantine.
@@ -200,6 +203,10 @@ pub(crate) enum Cmd {
     /// Removes a Defender path exclusion after a second click.
     RemoveExclusion(String),
     Reveal(String),
+    /// Opens a Windows Control Panel applet (e.g. `mmsys.cpl`) via `winrust_common::launch::program`.
+    ControlApplet(&'static str),
+    /// Opens Windows' own Settings at `uri`, bypassing the `rust-settings` redirect.
+    NativeSettings(&'static str),
 }
 pub(crate) struct Page {
     pub(crate) title: String,
@@ -242,21 +249,6 @@ pub(crate) enum Prompt {
     NightSchedule,
     /// Custom DNS servers for the selected adapter (prefill text).
     Dns(String),
-}
-/// The colours of the shared WinRust style, derived once per paint.
-#[derive(Clone, Copy)]
-pub(crate) struct Theme {
-    pub(crate) bg: u32,
-    pub(crate) card: u32,
-    pub(crate) sep: u32,
-    pub(crate) hover: u32,
-    pub(crate) accent: u32,
-    pub(crate) fg: u32,
-    pub(crate) dim: u32,
-    pub(crate) off: u32,
-    pub(crate) square: bool,
-    pub(crate) glass: bool, // translucent cards over the aurora, see glass.rs
-    pub(crate) light: bool,
 }
 
 /// Desktop pixels <-> device pixels of the arrangement picture.

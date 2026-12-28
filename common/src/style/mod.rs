@@ -7,14 +7,17 @@ use std::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{HWND_BROADCAST, PostMessageW, RegisterWindowMessageW};
 
 mod backdrop;
+pub mod atmos;
 mod bar;
 mod cache;
 mod corners;
+mod font_probe;
 mod fonts;
 mod glass;
 mod menus;
 mod own;
 mod palette;
+mod screens;
 mod storage;
 mod themes;
 mod windows_looks;
@@ -31,9 +34,10 @@ pub use bar::{
     try_set_icon_size, try_set_side, try_set_start_left,
 };
 pub use corners::{CORNERS, Corners, corners, try_set_corners};
+pub use font_probe::icon_face_for;
 pub use fonts::{
-    custom_ui_font, icon_face, load_private_fonts, mac_face, sans_face, set_custom_ui_font,
-    system_font_substitute, ui_face,
+    custom_ui_font, icon_face, load_private_fonts, mac_face, sans_face,
+    set_custom_ui_font, system_font_substitute, ui_face, ui_face_for,
 };
 pub use glass::{
     DOCK_HEIGHTS, DOCK_ICONS, GLASS_DEFAULT, GlassCfg, START_LINKS, START_LINKS_DEFAULT,
@@ -41,12 +45,17 @@ pub use glass::{
     nearest_size, parse_glass, save_glass, set_dock_apps, set_dock_seen, start_links, welcome_due,
     welcome_due_of, welcome_file, welcome_seen,
 };
-pub use menus::{high_contrast, menus, set_menu_theme, uxtheme_mode};
+pub use menus::{
+    MENU_CORNER_D, MENU_GLYPH_PX, MENU_HOVER_R, MENU_ICON_PX, MENU_ICON_SLOT, MENU_INNER_PAD,
+    MENU_OUTER_MARGIN, MENU_RIGHT_SLOT, MENU_ROW_H, MENU_SEP_H, MENU_SEP_INSET, MenuMetrics,
+    high_contrast, menu_metrics, menu_metrics_for, menus, set_menu_theme, uxtheme_mode,
+};
 pub use own::{OwnStyle, set_own_style, tools_style, try_set_tools_style};
 pub use palette::{
-    BAD, COLOR_NAMES, GOOD, MAC_LIGHT, PALS, Pal, WARN, card, custom_colors, mix, on_accent, pal,
+    BAD, COLOR_NAMES, GOOD, MAC_LIGHT, PALS, Pal, WARN, card, custom_colors, icon_ink, mix, on_accent, pal,
     reset_custom, rgb, set_custom_color, try_reset_custom, try_set_custom_color,
 };
+pub use screens::{Parts, ScreenDock, bar_screens, lend, save_screen_dock, screen_dock, screen_docks, shared_cfg, shared_parts};
 pub use storage::{SHARED_FILES, data_dir, data_file, is_writable, write_atomic_bytes};
 pub use themes::{Theme, reset_all, save_themes, themes, themes_from_text, themes_text};
 pub use windows_looks::{
@@ -104,20 +113,20 @@ impl Style {
     /// The name the user sees.
     pub fn title(self) -> &'static str {
         match self {
-            Style::Normal => crate::t!("Обычный", "Normal", ar: "عادي", ja: "通常", pt: "Normal", zh: "正常", es: "Normal", tw: "標準", ko: "기본", uk: "Звичайний"),
-            Style::Terminal => crate::t!("Терминал", "Terminal", ar: "الوحدة الطرفية", ja: "ターミナル", pt: "Terminal", zh: "终端", es: "Terminal", tw: "終端機", ko: "터미널", uk: "Термінал"),
-            Style::Dock => crate::t!("Плавающий док", "Floating dock", ar: "رصيف عائم", ja: "フローティング ドック", pt: "Dock flutuante", zh: "悬浮停靠", es: "Dock flotante", de: "Schwebendes Dock", fr: "Dock flottant", tr: "Yüzen dock", tw: "浮動 Dock", ko: "플로팅 도크", uk: "Плавучий док"),
-            Style::Tiling => crate::t!("Тайлинг", "Tiling", ar: "التجانب", ja: "タイル表示", pt: "Lado a lado", zh: "平铺", es: "Mosaico", de: "Kacheln", fr: "Mosaïque", tr: "Döşeme", tw: "並排", ko: "창 타일링", uk: "Тайлінг"),
-            Style::Road => crate::t!("Белая дорога", "White road", ar: "الطريق الأبيض", ja: "白い道", pt: "Estrada branca", zh: "白色道路", es: "Camino blanco", de: "Weiße Straße", fr: "Route blanche", tr: "Beyaz yol", tw: "白色道路", ko: "화이트 로드", uk: "Біла дорога"),
-            Style::Ruby => crate::t!("Рубин", "Ruby", ar: "ياقوتي", ja: "ルビー", pt: "Rubi", zh: "红宝石", es: "Rubí", de: "Rubin", fr: "Rubis", tr: "Yakut", tw: "紅寶石", ko: "루비", uk: "Рубін"),
+            Style::Normal => crate::t!("Обычный", "Normal", ar: "عادي", ja: "通常", pt: "Normal", zh: "正常", es: "Normal", tw: "標準", ko: "기본", uk: "Звичайний", de: "Normal", pl: "Zwykły"),
+            Style::Terminal => crate::t!("Терминал", "Terminal", ar: "الوحدة الطرفية", ja: "ターミナル", pt: "Terminal", zh: "终端", es: "Terminal", tw: "終端機", ko: "터미널", uk: "Термінал", de: "Terminal", pl: "Terminal"),
+            Style::Dock => crate::t!("Плавающий док", "Floating dock", ar: "رصيف عائم", ja: "フローティング ドック", pt: "Dock flutuante", zh: "悬浮停靠", es: "Dock flotante", de: "Schwebendes Dock", fr: "Dock flottant", tr: "Yüzen dock", tw: "浮動 Dock", ko: "플로팅 도크", uk: "Плавучий док", pl: "Pływający dok"),
+            Style::Tiling => crate::t!("Тайлинг", "Tiling", ar: "التجانب", ja: "タイル表示", pt: "Lado a lado", zh: "平铺", es: "Mosaico", de: "Kacheln", fr: "Mosaïque", tr: "Döşeme", tw: "並排", ko: "창 타일링", uk: "Тайлінг", pl: "Kafelkowy"),
+            Style::Road => crate::t!("Белая дорога", "White road", ar: "الطريق الأبيض", ja: "白い道", pt: "Estrada branca", zh: "白色道路", es: "Camino blanco", de: "Weiße Straße", fr: "Route blanche", tr: "Beyaz yol", tw: "白色道路", ko: "화이트 로드", uk: "Біла дорога", pl: "Biała droga"),
+            Style::Ruby => crate::t!("Рубин", "Ruby", ar: "ياقوتي", ja: "ルビー", pt: "Rubi", zh: "红宝石", es: "Rubí", de: "Rubin", fr: "Rubis", tr: "Yakut", tw: "紅寶石", ko: "루비", uk: "Рубін", pl: "Rubin"),
             Style::Win98 => "Windows 98",
             Style::Win7 => "Windows 7",
-            Style::Win7Dark => crate::t!("Windows 7 (тёмная)", "Windows 7 Dark", ar: "Windows 7 داكن", ja: "Windows 7 ダーク", pt: "Windows 7 escuro", zh: "Windows 7 深色", es: "Windows 7 oscuro", tw: "Windows 7 深色", uk: "Windows 7 (темна)"),
-            Style::Win11Light => crate::t!("Windows 11 (светлая)", "Windows 11 Light", ar: "Windows 11 فاتح", ja: "Windows 11 ライト", pt: "Windows 11 claro", zh: "Windows 11 浅色", es: "Windows 11 claro", tw: "Windows 11 淺色", uk: "Windows 11 (світла)"),
-            Style::Win11Dark => crate::t!("Windows 11 (тёмная)", "Windows 11 Dark", ar: "Windows 11 داكن", ja: "Windows 11 ダーク", pt: "Windows 11 escuro", zh: "Windows 11 深色", es: "Windows 11 oscuro", tw: "Windows 11 深色", uk: "Windows 11 (темна)"),
+            Style::Win7Dark => crate::t!("Windows 7 (тёмная)", "Windows 7 Dark", ar: "Windows 7 داكن", ja: "Windows 7 ダーク", pt: "Windows 7 escuro", zh: "Windows 7 深色", es: "Windows 7 oscuro", tw: "Windows 7 深色", uk: "Windows 7 (темна)", de: "Windows 7 (dunkel)", pl: "Windows 7 (ciemny)"),
+            Style::Win11Light => crate::t!("Windows 11 (светлая)", "Windows 11 Light", ar: "Windows 11 فاتح", ja: "Windows 11 ライト", pt: "Windows 11 claro", zh: "Windows 11 浅色", es: "Windows 11 claro", tw: "Windows 11 淺色", uk: "Windows 11 (світла)", de: "Windows 11 (hell)", pl: "Windows 11 (jasny)"),
+            Style::Win11Dark => crate::t!("Windows 11 (тёмная)", "Windows 11 Dark", ar: "Windows 11 داكن", ja: "Windows 11 ダーク", pt: "Windows 11 escuro", zh: "Windows 11 深色", es: "Windows 11 oscuro", tw: "Windows 11 深色", uk: "Windows 11 (темна)", de: "Windows 11 (dunkel)", pl: "Windows 11 (ciemny)"),
             Style::Mac => "Oxid",
-            Style::Sakura => crate::t!("Сакура", "Sakura", ar: "ساكورا", ja: "さくら", pt: "Sakura", zh: "樱花", es: "Sakura", tw: "櫻花", uk: "Сакура", fr: "Sakura", de: "Sakura", tr: "Sakura", ko: "벚꽃"),
-            Style::Lagoon => crate::t!("Лагуна", "Lagoon", ar: "لاغون", ja: "ラグーン", pt: "Lagoa", zh: "泻湖", es: "Laguna", tw: "潟湖", uk: "Лагуна", fr: "Lagon", de: "Lagune", tr: "Lagün", ko: "라군"),
+            Style::Sakura => crate::t!("Сакура", "Sakura", ar: "ساكورا", ja: "さくら", pt: "Sakura", zh: "樱花", es: "Sakura", tw: "櫻花", uk: "Сакура", fr: "Sakura", de: "Sakura", tr: "Sakura", ko: "벚꽃", pl: "Sakura"),
+            Style::Lagoon => crate::t!("Лагуна", "Lagoon", ar: "لاغون", ja: "ラグーン", pt: "Lagoa", zh: "泻湖", es: "Laguna", tw: "潟湖", uk: "Лагуна", fr: "Lagon", de: "Lagune", tr: "Lagün", ko: "라군", pl: "Laguna"),
         }
     }
     /// Unknown or empty text (no file yet, a hand edit) is the normal style.
@@ -171,8 +180,10 @@ fn store(s: Style) {
 
 /// Re-read every cached value on the next call (invoked when another program broadcasts a look change).
 pub fn reload() {
+    atmos::reload();
     invalidate_bar();
     invalidate_glass();
+    screens::invalidate();
     invalidate_colors();
     invalidate_fonts();
     invalidate_corners();
@@ -254,6 +265,14 @@ mod tests {
     use std::path::Path;
 
     #[test]
+    fn icons_have_a_colour_of_their_own() {
+        let c = parse_colors("text=FF0000;icon=00FF00");
+        assert_eq!((c[5], c[7]), (rgb(255, 0, 0), rgb(0, 255, 0)));
+        assert_eq!(colors_text(&c, ";"), "text=FF0000;icon=00FF00;");
+        assert_eq!(parse_colors("text=FF0000")[7], u32::MAX); // a look saved before this: its icons still follow the text
+    }
+
+    #[test]
     fn starts_links_and_recent_apps_are_kept_in_the_settings_file() {
         let on: Vec<&str> = start_links(GLASS_DEFAULT.links).into_iter().map(|i| START_LINKS[i].2).collect();
         assert_eq!(on, ["File Explorer", "Downloads", "Documents", "Settings", "Microsoft Store", "Installed apps", "Terminal", "Task Manager"]);
@@ -271,6 +290,9 @@ mod tests {
         assert_eq!(parse_glass(&glass_text(&GlassCfg { look: 5, ..GLASS_DEFAULT })).look, 5);
         // the most opened apps fill Start's grid unless switched off
         assert!(old.mostused && !parse_glass(&glass_text(&GlassCfg { mostused: false, ..GLASS_DEFAULT })).mostused);
+        // the on-screen keyboard button defaults to Auto (0) and clamps out-of-range values to Never (2)
+        assert_eq!((old.kbd, parse_glass("kbd=1\n").kbd, parse_glass("kbd=99\n").kbd), (0, 1, 2));
+        assert_eq!(parse_glass(&glass_text(&GlassCfg { kbd: 2, ..GLASS_DEFAULT })).kbd, 2);
     }
 
 
@@ -328,7 +350,7 @@ mod tests {
 
     #[test]
     fn theme_line_round_trips() {
-        let mut c = [u32::MAX; 7];
+        let mut c = [u32::MAX; 8];
         c[0] = rgb(1, 2, 3);
         c[4] = rgb(250, 128, 0);
         let t = Theme { name: "Ночь\tтест".into(), style: Style::Ruby, colors: c, opacity: 70 };
@@ -337,18 +359,18 @@ mod tests {
         assert_eq!((back.style, back.colors, back.opacity), (Style::Ruby, c, 70));
         assert_eq!(Theme::parse("a\tnormal\t150\t").unwrap().opacity, 100);
         assert!(Theme::parse("").is_none() && Theme::parse("x\tnormal").is_none());
-        let mut one = [u32::MAX; 7];
+        let mut one = [u32::MAX; 8];
         one[0] = rgb(1, 2, 3);
         assert_eq!(parse_colors("bg=010203\nzz=1;text=GG"), one);
     }
 
     #[test]
     fn a_file_of_looks_round_trips_through_text() {
-        let mut c = [u32::MAX; 7];
+        let mut c = [u32::MAX; 8];
         c[4] = rgb(250, 128, 0);
         let looks = vec![
             Theme { name: "Ночь".into(), style: Style::Ruby, colors: c, opacity: 70 },
-            Theme { name: "Day".into(), style: Style::Win11Light, colors: [u32::MAX; 7], opacity: 100 },
+            Theme { name: "Day".into(), style: Style::Win11Light, colors: [u32::MAX; 8], opacity: 100 },
         ];
         let text = themes_text(&looks);
         assert_eq!(themes_from_text(&text), looks);
@@ -360,7 +382,7 @@ mod tests {
 
     #[test]
     fn theme_share_code_round_trips() {
-        let mut c = [u32::MAX; 7];
+        let mut c = [u32::MAX; 8];
         c[0] = rgb(1, 2, 3);
         c[6] = rgb(200, 100, 50);
         let t = Theme { name: "Ночь 🌙".into(), style: Style::Mac, colors: c, opacity: 70 };

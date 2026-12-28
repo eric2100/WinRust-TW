@@ -238,3 +238,15 @@ fn available(path: &Path) -> Vec<String> {
 mod preferences;
 pub(crate) use preferences::settings;
 use preferences::{bg, label};
+
+pub fn show_quick(h: *mut c_void, paths: &[PathBuf], extra: &[(u32, &str)], shortcut: bool, at: Option<windows_sys::Win32::Foundation::POINT>) -> (Result<MenuChoice>, QuickState) {
+    let shared = std::sync::Arc::new(std::sync::Mutex::new(QuickState::default()));
+    let mut result = show_impl(h, MenuTarget::Selection(paths.to_vec()), extra, at, true, shortcut, Some(shared.clone()));
+    let mut state = std::mem::take(&mut *shared.lock().unwrap());
+    if result.is_err() && !state.built {
+        let (id, shares) = crate::menus::quick_menu(h, paths, extra, shortcut, at, |m| unsafe { state.build(HMENU::default(), HMENU(m),kind(paths)) });
+        state.shares = shares;
+        result = Ok(if id == 0 { MenuChoice::Dismissed } else { MenuChoice::Custom(id) });
+    }
+    (result, state)
+}

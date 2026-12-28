@@ -10,7 +10,7 @@ pub(super) fn access_keys(lang: winrust_common::Lang) -> [u8; 10] {
         Pt => b"ARCPNEDVWT",
         Tr => b"AEKYSDOZNT",
         Cs => b"OVKCPDSWNA",
-        En | Ru | Uk | Ar => b"OXCAMDRVWA",
+        En | Ru | Uk | Ar | Pl => b"OXCAMDRVWA",
     }
 }
 

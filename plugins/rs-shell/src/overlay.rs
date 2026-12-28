@@ -1,12 +1,11 @@
 use crate::autostart::{
-    autostart, autostart_handled, expected_autostart, fallback_commands, same_session, store,
-    mark_autostart_done, mark_session_value, missing_autostart, record_running, start_night_light,
-    startup_folder_ran, startup_run,
+    AUTOSTART_DONE, autostart, claim_autostart, expected_autostart, fallback_commands, same_session, store,
+    missing_autostart, record_running, session_value, start_night_light,
 };
-use crate::overlay_boot::{claim_overlay_singleton, start_topbar_fast};
+use crate::overlay_boot::{Handoff, claim_supervisor, desktop_window, start_topbar_fast};
 use crate::restarts::{PAUSE, Restarts};
 use crate::schedule;
-use crate::shell::{bar_up, dir, find_exe, find_explorer_exe, hotkey_loop, log, watch_stray_windows, wide};
+use crate::shell::{bar_up, dir, find_exe, find_explorer_exe, hotkey_loop, log, watch_stray_windows};
 use crate::{NO_WINDOW, quiet};
 use std::{
     os::windows::process::CommandExt,
@@ -14,7 +13,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, GetShellWindow};
+use windows_sys::Win32::UI::WindowsAndMessaging::GetShellWindow;
 use winrust_common::reg;
 
 /// `rs-shell --overlay`: runs next to explorer.exe, which stays the real shell (Win+D / Win+E / wallpaper / Run keys are
@@ -47,7 +46,6 @@ fn kill_shell_explorer() {
     log(&format!("explorer shell stopped: {n}"));
 }
 
-
 /// Store apps (Calculator) need the immersive shell services Explorer hosted: without them activation fails with "Class not
 /// registered" or a hidden window (#242). ShellAppRuntime provides them without an Explorer shell.
 pub(crate) fn start_app_runtime() {
@@ -55,7 +53,7 @@ pub(crate) fn start_app_runtime() {
     let Some(root) = std::env::var_os("SystemRoot") else { return };
     let runtime = PathBuf::from(root).join(r"System32\ShellAppRuntime.exe");
     if !runtime.exists() || winrust_common::proc::pids("ShellAppRuntime.exe").into_iter().any(same_session) { return; }
-    mark_autostart_done(); // whoever calls this has run the autostart
+    winrust_common::settings::suppress_runtime_run();
     log(&format!("ShellAppRuntime spawn -> {:?}", quiet(runtime).spawn().map(|p| p.id())));
 }
 
@@ -74,7 +72,7 @@ fn start_native_explorer() {
 
 pub(crate) fn overlay() {
     unsafe { windows_sys::Win32::System::Console::FreeConsole() };
-    if !claim_overlay_singleton() {
+    if !claim_supervisor() {
         log("overlay already running: duplicate start skipped");
         return;
     }
@@ -102,7 +100,7 @@ pub(crate) fn overlay() {
     if hk.exists() { log(&format!("reshell spawn -> {:?}", quiet(&hk).spawn().map(|_| ()))); }
     let _ = wp.join(); // the BMP conversion (only on a fresh install or a new wallpaper) finishes before the desktop paints it
     let desktop = find_explorer_exe().unwrap_or_else(|| dir().join("rust-explorer.exe"));
-    let up = || unsafe { !FindWindowW(wide("Progman").as_ptr(), wide("rs-desktop").as_ptr()).is_null() };
+    let up = || !desktop_window().is_null();
     if policy.custom_desktop && desktop.exists() && !up() {
         let ok = winrust_common::launch::executable_args(&desktop, &["--desktop"]);
         log(&format!("desktop spawn (user token) -> {ok}"));
@@ -121,11 +119,12 @@ pub(crate) fn overlay() {
 fn overlay_watch(policy: DesktopPolicy, desktop: PathBuf, up: impl Fn() -> bool) {
     let replace = policy.replace;
     let mut native_retry = Instant::now();
-    let (mut misses, mut dmiss, mut stable, mut killed) = (0, 0, 0, false);
+    let (mut misses, mut dmiss, mut killed) = (0, 0, false);
+    let mut handoff = Handoff::default();
     let mut runtime_check: Option<Instant> = None;
     let began = Instant::now();
     let (mut bar, mut desk, mut desk_rest) = (Restarts::new(began), Restarts::new(began), began); // desk_rest: no desktop is started before
-    let (list, expected) = if replace {
+    let (mut list, expected) = if replace {
         let list = autostart();
         let (expected, untracked) = expected_autostart(&list);
         log(&format!("autostart to watch: {} exe(s) {:?}, {} other entr(ies)", expected.len(), expected, untracked));
@@ -133,8 +132,7 @@ fn overlay_watch(policy: DesktopPolicy, desktop: PathBuf, up: impl Fn() -> bool)
     } else {
         (Vec::new(), Vec::new())
     };
-    let relaunch = replace && !autostart_handled();
-    let mut pending = if relaunch { store::enabled() } else { vec![] };
+    let mut pending = if replace && !session_value(AUTOSTART_DONE) { store::enabled() } else { vec![] };
     let mut seen_procs = std::collections::HashSet::new();
     loop {
         // Poll every second until the handoff so the bar and the desktop only need ~3 s of stable checks before
@@ -146,8 +144,6 @@ fn overlay_watch(policy: DesktopPolicy, desktop: PathBuf, up: impl Fn() -> bool)
             if winrust_common::proc::shell_explorers().is_empty() { start_native_explorer(); }
         }
         if replace && !killed {
-            // both our surfaces must be on screen before the system's one goes away
-            stable = if bar_up() && up() { stable + 1 } else { 0 };
             let processes = winrust_common::proc::list();
             record_running(&mut seen_procs, &processes);
             store::observe(&mut pending, &processes);
@@ -155,29 +151,27 @@ fn overlay_watch(policy: DesktopPolicy, desktop: PathBuf, up: impl Fn() -> bool)
             // implies `custom_desktop` via `DesktopPolicy::new`): waiting for Explorer's serial Run/Startup pass
             // keeps a second Progman alive while live-wallpaper apps attach to it (#1232), and the overlay starts
             // every missing entry itself right after the handover.
-            if stable >= 3 {
+            if handoff.ready() {
                 let missing = missing_autostart(&expected, &seen_procs);
-                log(&format!("handoff to WinRust desktop (markers: {}, after {} s, not running: {:?})", startup_run(), began.elapsed().as_secs(), missing));
+                log(&format!("handoff to WinRust desktop (after {} s, not running: {:?})", began.elapsed().as_secs(), missing));
                 kill_shell_explorer();
                 killed = true;
                 // Also with no Explorer to end: one that never became the shell ran no Run entry (#2954).
                 thread::sleep(Duration::from_millis(600));
                 // Pre-create rs-desktop's WorkerW before any autostart app runs so a live wallpaper app finds
                 // its host window on the first try.
-                let progman = unsafe { FindWindowW(wide("Progman").as_ptr(), wide("rs-desktop").as_ptr()) };
+                let progman = desktop_window();
                 if !progman.is_null() {
                     use windows_sys::Win32::UI::WindowsAndMessaging::{SendMessageTimeoutW, SMTO_ABORTIFHUNG};
                     let mut res: usize = 0;
                     unsafe { SendMessageTimeoutW(progman, 0x052C, 0xD, 1, SMTO_ABORTIFHUNG, 1000, &mut res) };
                 }
-                let include_untracked_startup = !startup_folder_ran();
+                let markers = claim_autostart();
+                log(&format!("autostart markers: {markers:?}"));
                 let processes = winrust_common::proc::list();
                 record_running(&mut seen_procs, &processes);
                 store::observe(&mut pending, &processes);
-                let missing_cmds = fallback_commands(&list, &seen_procs, relaunch, include_untracked_startup);
-                mark_autostart_done();
-                mark_session_value("StartupHasBeenRun");
-                mark_session_value("WinRustAutostartDone");
+                let missing_cmds = fallback_commands(std::mem::take(&mut list), &seen_procs, markers);
                 if !pending.is_empty() {
                     start_app_runtime();
                     runtime_check = Some(Instant::now());

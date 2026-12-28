@@ -3,6 +3,7 @@
 
 use super::*;
 
+mod navigation;
 mod load; // the cards' icons and previews, one at a time
 
 thread_local! {
@@ -39,11 +40,11 @@ fn per_monitor<W: Copy + PartialEq, M: Copy + PartialEq>(
     target
 }
 
-pub(super) unsafe fn alt_tab(back: bool) {
+pub(super) unsafe fn alt_tab(back: bool, by_row: bool) {
     let sw = SWWND.get();
     if IsWindowVisible(sw) == 0 {
-        let mut v: Vec<HWND> = Vec::new();
-        EnumWindows(Some(collect), &mut v as *mut _ as LPARAM); // z-order: the active window first, then the one before it
+        if by_row { return; } // A queued arrow must not reopen a dismissed switcher.
+        let mut v = alt_tab_windows(); // z-order: the active window first, then the one before it
         let front = GetForegroundWindow(); // one snapshot: the order and the per-monitor pick must agree on the active window
         // per monitor: only the windows on the active window's monitor (the pointer's when the active window is not listed,
         // e.g. the desktop or the bar), shown on that monitor; one window or none too, never another monitor's. A minimized
@@ -99,9 +100,7 @@ pub(super) unsafe fn alt_tab(back: bool) {
         force_fg(sw);
         InvalidateRect(sw, null(), 0);
     } else {
-        let (old, new) = SW.with_borrow_mut(|(v, i)| { let o = *i; *i = if back { (o + v.len() - 1) % v.len() } else { (o + 1) % v.len() }; (o, *i) });
-        switcher_hover::cancel(sw);
-        if old != new { invalidate_sw_cards(sw, &[Some(old), Some(new)]); }
+        navigation::step(sw, back, by_row);
     }
 }
 
@@ -146,8 +145,8 @@ pub(super) unsafe fn sw_remove_window(w: HWND) {
         Some(v.is_empty())
     });
     if empty == Some(true) {
-        alt_done(true);
         SWITCHING.store(false, Relaxed);
+        alt_done(true);
     } else if empty == Some(false) {
         sw_layout(SWWND.get());
         InvalidateRect(SWWND.get(), null(), 0);
@@ -194,7 +193,7 @@ pub(super) unsafe fn toggle_task_grid() {
         alt_done(true);
     } else {
         SWITCHING.store(true, Relaxed);
-        alt_tab(false);
+        alt_tab(false, false);
     }
 }
 
@@ -226,6 +225,7 @@ pub(super) unsafe fn alt_done(cancel: bool) {
     if let Some((c, fg)) = SW_CLIP.take() {
         if GetForegroundWindow() == fg { ClipCursor(&c); }
     }
+    update_remote_fg(GetForegroundWindow());
 }
 
 pub(super) unsafe extern "system" fn sw_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -242,6 +242,7 @@ pub(super) unsafe extern "system" fn sw_proc(hwnd: HWND, msg: u32, wp: WPARAM, l
         thumbs::CARD_ICON_READY => thumbs::take_exe_icons(),
         load::SW_LOAD => load::card(hwnd, wp, lp),
         WM_MOUSEACTIVATE => return MA_NOACTIVATE as isize,
+        WM_ACTIVATE if (wp & 0xffff) == WA_INACTIVE as usize => if SWITCHING.swap(false, Relaxed) && IsWindowVisible(hwnd) != 0 { alt_done(true); },
         WM_MOUSEMOVE => {
             if SW_PT.get().is_some_and(|p| nudged(p, cursor(), sc(10))) {
                 return 0;
@@ -288,7 +289,7 @@ pub(super) unsafe extern "system" fn sw_proc(hwnd: HWND, msg: u32, wp: WPARAM, l
             }
         }
         WM_MBUTTONUP => { if let Some(k) = at() { alt_close(k); } }
-        WM_MOUSEWHEEL => alt_tab((wp >> 16) as i16 > 0),
+        WM_MOUSEWHEEL => alt_tab((wp >> 16) as i16 > 0, false),
         WM_TIMER if wp == SW_CLIP_TIMER => { ClipCursor(null()); }
         WM_TIMER if wp == switcher_hover::SW_HOVER_TIMER => switcher_hover::fired(hwnd),
         _ => return DefWindowProcW(hwnd, msg, wp, lp),

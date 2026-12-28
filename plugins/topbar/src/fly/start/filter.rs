@@ -49,7 +49,7 @@ pub(in crate::fly) unsafe fn note_windows_recent_launch(app: &AppEntry) {
 
 fn windows_recent_candidate(app: &AppEntry) -> bool {
     let p = app.path_str.to_ascii_lowercase();
-    !app.is_group && (app.is_store || p.ends_with(".exe") || p.ends_with(".lnk") || p.ends_with(".appref-ms"))
+    !app.is_group && (app.is_store || p.ends_with(".exe") || p.ends_with(".lnk") || p.ends_with(".appref-ms") || p.ends_with(".url"))
 }
 
 pub(super) fn select_windows_recent(history: &[String], eligible: impl Fn(&str) -> Option<usize>) -> Vec<usize> {
@@ -94,7 +94,7 @@ pub(in crate::fly) fn filtered() -> Vec<usize> {
     if !crate::start_mac() {
         (all, seg) = windows_recent(all);
     }
-    if !(crate::start_mac() && i18n::style::glass_cfg().favorites) || !QUERY.with_borrow(|q| q.is_empty()) {
+    if !(crate::start_mac() && i18n::style::glass_cfg().favorites && QUERY.with_borrow(|q| q.is_empty())) {
         SEG.set(seg);
         return all;
     }
@@ -114,7 +114,7 @@ fn filtered_all() -> (Vec<usize>, Seg) {
     let cfg = i18n::style::glass_cfg();
     let start_mac = crate::start_mac();
     let recent = if start_mac { cfg.recent as usize } else { 0 };
-    let key = (QUERY_GEN.get(), APPS_GEN.load(Acquire), PINNED_GEN.get(), OPEN_GROUP_GEN.get(), crate::RECENT_GEN.load(Relaxed) << 9 | (recent as u64) << 2 | (start_mac as u64) << 1 | cfg.favorites as u64);
+    let key = (QUERY_GEN.get(), APPS_GEN.load(Acquire), PINNED_GEN.get(), OPEN_GROUP_GEN.get(), crate::RECENT_GEN.load(Relaxed) << 9 | (recent as u64) << 2 | (start_mac as u64) << 1 | cfg.favorites as u64, crate::start_prefs::generation());
     if let Some(cached) = FILTER_CACHE.with_borrow(|c| c.as_ref().filter(|(k, ..)| *k == key).map(|(_, v, seg)| (v.clone(), *seg))) {
         return cached;
     }
@@ -231,4 +231,3 @@ pub(in crate::fly) fn enter_choice(pointer_inside: bool, hover: Option<EnterHove
     }
     EnterTarget::Row(selected)
 }
-

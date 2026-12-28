@@ -29,7 +29,8 @@ pub(crate) fn keeps_fullscreen(is_fg: bool, fg_is_desktop: bool, fg_on_its_monit
     is_fg || (!covered && (fg_is_desktop || !fg_on_its_monitor))
 }
 
-unsafe fn desktop_class(w: HWND) -> bool {
+/// The desktop's window: Explorer's own or that of `rust-explorer --desktop`.
+pub(crate) unsafe fn desktop_class(w: HWND) -> bool {
     let mut cls = [0u16; 16];
     let n = GetClassNameW(w, cls.as_mut_ptr(), 16).max(0) as usize;
     matches!(String::from_utf16_lossy(&cls[..n]).as_str(), "Progman" | "WorkerW")
@@ -142,10 +143,13 @@ pub(super) unsafe fn fg_covers(bar: HWND) -> Option<RECT> {
     // while it comes back, and so does any Direct3D game Windows itself reports as fullscreen.
     let mut quns = 0;
     if windows_sys::Win32::UI::Shell::SHQueryUserNotificationState(&mut quns) >= 0 && quns == 3 {
+        if window_covers_monitor(fg, m, GetWindowLongW(fg, GWL_STYLE) as u32, IsZoomed(fg) != 0) { super::shrunk::note_fullscreen(fg); }
         return Some(m); // QUNS_RUNNING_D3D_FULL_SCREEN
     }
     if IsIconic(fg) != 0 {
-        return (fg as isize == FS_WND.get()).then_some(m);
+        // Not `m`: a minimized window is parked far off screen, so the monitor nearest to it is whichever lies that way.
+        // And not a window that has left full screen since: minimizing an ordinary app hid the bar for a second.
+        return if fg as isize == FS_WND.get() { FS_MON.get().map(second::rect) } else { None };
     }
     let mut cls = [0u16; 64];
     let n = GetClassNameW(fg, cls.as_mut_ptr(), 64).max(0) as usize;
@@ -165,11 +169,8 @@ pub(super) unsafe fn fg_covers(bar: HWND) -> Option<RECT> {
     let exe = if fs { exe_of(fg).to_lowercase() } else { String::new() };
     let file = exe.rsplit('\\').next().unwrap_or("");
     let capture = file.starts_with("sniplite")
-        || [
-            "snippingtool.exe", "screenclippinghost.exe", "snipaste.exe", "pixpin.exe", "fscapture.exe",
-            "greenshot.exe", "sharex.exe", "screentogif.exe", "flameshot.exe", "winshuncapture.exe",
-            "picpick.exe",
-        ].contains(&file);
+        || ["snippingtool.exe", "screenclippinghost.exe", "snipaste.exe", "pixpin.exe", "fscapture.exe", "greenshot.exe",
+            "sharex.exe", "screentogif.exe", "flameshot.exe", "winshuncapture.exe", "picpick.exe"].contains(&file);
     let exs = GetWindowLongW(fg, GWL_EXSTYLE) as u32;
     // QQ's screenshot overlay and its layers: topmost, no taskbar button, styles change while selecting (#2566)
     let qq_shot = file == "qq.exe"
@@ -181,6 +182,10 @@ pub(super) unsafe fn fg_covers(bar: HWND) -> Option<RECT> {
     }
     if fs {
         FS_WND.set(fg as isize);
+        FS_MON.set(Some([m.left, m.top, m.right, m.bottom]));
+        super::shrunk::note_fullscreen(fg);
+    } else if fg as isize == FS_WND.get() && style & WS_CAPTION == WS_CAPTION {
+        FS_MON.set(None);
     }
     fs.then_some(m)
 }
@@ -249,7 +254,7 @@ pub(crate) fn bare(style: u32) -> bool {
 
 /// Does `w` cover whole the monitor it is on (a fullscreen game, video or viewer)?
 /// Fails closed (returns true) if monitor info cannot be queried during a display mode switch.
-unsafe fn covers_own_monitor(w: HWND) -> bool {
+pub(crate) unsafe fn covers_own_monitor(w: HWND) -> bool {
     let mut mi: MONITORINFO = zeroed();
     mi.cbSize = size_of::<MONITORINFO>() as u32;
     if GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &mut mi) == 0 { return true; }
@@ -274,15 +279,22 @@ unsafe fn window_covers_monitor(w: HWND, monitor: RECT, style: u32, zoomed: bool
     })
 }
 
-/// A framed maximized window overhangs the monitor (#88). A windowed game can also place its
-/// title bar above the screen, but in that case the client area itself covers the monitor.
+/// A framed maximized window overhangs the monitor (#88), and a non-zoomed framed window filling `rcWork == rcMonitor`
+/// under auto-hide has Win10 DWM side borders (`-7`/`-8`) with its title bar still on screen. A windowed game that
+/// pushed its title bar above the screen overhangs the top more than the sides (`top_over > left_over`) and its client
+/// area itself covers the monitor.
 pub(crate) fn covers_monitor(outer: RECT, monitor: RECT, caption: bool, zoomed: bool, client: impl FnOnce() -> Option<RECT>) -> bool {
     let covers = |r: RECT| r.left <= monitor.left && r.top <= monitor.top && r.right >= monitor.right && r.bottom >= monitor.bottom;
     if !covers(outer) || (caption && zoomed) {
         return false;
     }
-    if caption && (outer.left < monitor.left - 1 || outer.top < monitor.top - 1) {
-        return client().is_some_and(covers);
+    if caption {
+        let left_over = (monitor.left - outer.left).max(0);
+        let top_over = (monitor.top - outer.top).max(0);
+        if left_over > 1 || top_over > 1 {
+            return top_over > left_over && client().is_some_and(covers);
+        }
+        return client().is_none_or(covers);
     }
     true
 }
@@ -339,6 +351,25 @@ mod cover_tests {
         assert!(!is_capture_overlay(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_APPWINDOW));
         assert!(!is_capture_overlay(WS_EX_TOPMOST));
         assert!(!is_capture_overlay(WS_EX_TOOLWINDOW));
+    }
+
+    #[test]
+    fn framed_non_zoomed_desktop_windows_under_autohide_are_not_fullscreen() {
+        let m = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
+        let win10_max = RECT { left: -8, top: -8, right: 1928, bottom: 1088 };
+        let win10_tiled = RECT { left: -7, top: 0, right: 1927, bottom: 1087 };
+        // Non-zoomed Chromium/Electron/UWP window with Win10 DWM borders filling rcWork == rcMonitor.
+        assert!(!covers_monitor(win10_max, m, true, false, || Some(m)));
+        assert!(!covers_monitor(win10_tiled, m, true, false, || Some(m)));
+        // Ordinary framed window sized flush to the monitor still has a non-client title bar.
+        assert!(!covers_monitor(m, m, true, false, || Some(RECT { left: 8, top: 31, right: 1912, bottom: 1072 })));
+        // Windowed game pushing its title bar above the screen (top_over > left_over) still counts.
+        let framed_game = RECT { left: -8, top: -31, right: 1928, bottom: 1088 };
+        assert!(covers_monitor(framed_game, m, true, false, || Some(m)));
+        // Negative multi-monitor coordinates behave identically.
+        let left_mon = RECT { left: -1920, top: 0, right: 0, bottom: 1080 };
+        assert!(!covers_monitor(RECT { left: -1928, top: -8, right: 8, bottom: 1088 }, left_mon, true, false, || Some(left_mon)));
+        assert!(covers_monitor(RECT { left: -1928, top: -31, right: 8, bottom: 1088 }, left_mon, true, false, || Some(left_mon)));
     }
 }
 

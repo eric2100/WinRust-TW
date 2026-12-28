@@ -6,6 +6,8 @@ use super::*;
 thread_local! {
     pub(super) static WALL_STAMP: std::cell::RefCell<Option<winrust_common::wallpaper::Stamps>> = const { std::cell::RefCell::new(None) };
     static WALL_FIT: std::cell::Cell<Option<wall::Fit>> = const { std::cell::Cell::new(None) }; // how WALL was laid out
+    static WALL_BG: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) }; // desktop colour used in Fit/Center margins
+    static RESTORING_PLACE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; // true while startup SetWindowPlacement runs
 }
 
 /// The desktop's icon list covers every monitor (#125); the icons then keep to the monitors' areas (desk::Grid).
@@ -15,10 +17,20 @@ pub(super) fn place_desk_list(list: HWND) {
     desk::relayout(list); // the bar's strips or a monitor changed
 }
 
+/// Invalidates the desktop window and its children (`WorkerW` margins + icon list) with erase so wallpaper/theme
+/// updates repaint cleanly once `rs-desktop` clips its children (#3771).
+pub(crate) unsafe fn redraw_desktop(h: HWND) {
+    use windows_sys::Win32::Graphics::Gdi::{RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE, RedrawWindow};
+    if !h.is_null() {
+        unsafe { RedrawWindow(h, ptr::null(), ptr::null_mut(), RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN); }
+    }
+}
+
 /// Renders the wallpaper for the current monitor layout (at start and when monitors change), freeing the old one.
 pub(super) fn reload_wall() {
     let ((vx, vy, cw, ch), fit) = (virt(), wall::fit());
     WALL_FIT.set(Some(fit));
+    WALL_BG.set(Some(wall::bg_color()));
     let old = WALL.replace((wall::load(vx, vy, cw, ch, fit), cw, ch)).0;
     if old != 0 { unsafe { windows_sys::Win32::Graphics::Gdi::DeleteObject(old as _) }; }
 }
@@ -42,15 +54,17 @@ pub(super) fn follow_wallpaper(h: HWND) {
             unsafe { PostMessageW(hw as HWND, WM_TIMER, 7, 0) }; // the desktop's timer: back here at once
         });
     }
-    // The same picture laid out another way (fill, span, tile) changes no file: asked here too (#2707). Not while a picture
-    // is being converted: reading the BMP then keeps the conversion from replacing it, and the old picture stays. The
-    // conversion's own reload below takes the new layout.
-    let refit = CONVERTING.load(Relaxed) == 0 && WALL_FIT.get().is_some_and(|old| old != wall::fit());
+    // The same picture laid out another way (fill, fit, stretch, tile, center, span) or with another desktop colour changes
+    // no file: asked here too (#2707, #3062). Not while a picture is being converted: reading the BMP then keeps the
+    // conversion from replacing it, and the old picture stays. The conversion's own reload below takes the new layout.
+    let refit = CONVERTING.load(Relaxed) == 0 && (
+        WALL_FIT.get().is_some_and(|old| old != wall::fit())
+        || WALL_BG.get().is_some_and(|old| old != wall::bg_color())
+    );
     if READY.swap(false, Relaxed) || refit {
         reload_wall();
-        unsafe { InvalidateRect(h, ptr::null(), 1) };
         let list = ST.with_borrow(|st| st.list);
-        unsafe { desk_alpha::invalidate_wallpaper(list); InvalidateRect(list, ptr::null(), 1); }
+        unsafe { desk_alpha::invalidate_wallpaper(list); redraw_desktop(h); }
     }
 }
 
@@ -98,11 +112,42 @@ pub(super) fn parse_sort(s: &str) -> Option<(usize, bool)> {
     (c <= 3).then_some((c, a == "1"))
 }
 
-/// The saved place, if it is still on a monitor (one may have been unplugged since).
-pub(super) fn saved_place() -> Option<(bool, RECT)> {
-    use windows_sys::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONULL, MonitorFromRect};
+/// Converts a `WINDOWPLACEMENT::rcNormalPosition` (workspace coordinates) into screen coordinates
+/// for `CreateWindowExW` using the monitor's `(rcMonitor, rcWork)` pair.
+pub(super) fn workspace_to_screen(r: RECT, monitor: RECT, work: RECT) -> winrust_common::place::Place {
+    let dx = work.left.saturating_sub(monitor.left);
+    let dy = work.top.saturating_sub(monitor.top);
+    winrust_common::place::Place {
+        x: r.left.saturating_add(dx),
+        y: r.top.saturating_add(dy),
+        w: r.right.saturating_sub(r.left),
+        h: r.bottom.saturating_sub(r.top),
+    }
+}
+
+/// The saved place and its initial screen-coordinate rect for `CreateWindowExW`, if still on a monitor.
+pub(super) fn saved_place() -> Option<(bool, RECT, winrust_common::place::Place)> {
+    use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITORINFO, MONITOR_DEFAULTTONULL, MonitorFromRect};
     let (max, r) = parse_place(&fs::read_to_string(place_file()).ok()?)?;
-    (!unsafe { MonitorFromRect(&r, MONITOR_DEFAULTTONULL) }.is_null()).then_some((max, r))
+    let mon = unsafe { MonitorFromRect(&r, MONITOR_DEFAULTTONULL) };
+    if mon.is_null() { return None; }
+    let mut mi: MONITORINFO = unsafe { std::mem::zeroed() };
+    mi.cbSize = size_of::<MONITORINFO>() as u32;
+    let screen = if unsafe { GetMonitorInfoW(mon, &mut mi) } != 0 {
+        workspace_to_screen(r, mi.rcMonitor, mi.rcWork)
+    } else {
+        workspace_to_screen(r, r, r)
+    };
+    Some((max, r, screen))
+}
+
+pub(super) fn restoring_place() -> bool { RESTORING_PLACE.get() }
+
+pub(super) fn with_restoring_place<R>(f: impl FnOnce() -> R) -> R {
+    struct Reset(bool);
+    impl Drop for Reset { fn drop(&mut self) { RESTORING_PLACE.set(self.0); } }
+    let _reset = Reset(RESTORING_PLACE.replace(true));
+    f()
 }
 
 /// The bar's actual edge wins over a stale work area left by its previous position.

@@ -15,7 +15,7 @@ mod winrust_updates;
 pub(super) use layout::{max_scroll, reveal_open_menu, row_at, row_height, row_top, row_tops};
 
 pub(super) use devices::{
-    bars, bt_rows, display_rows, network_rows, power_rows, sound_rows, toggle_row,
+    bars, bt_rows, display_rows, network_rows, power_rows, sound_rows, toggle_row, wifi_offline,
 };
 pub(super) use pages::{drive_used_text, page_visible, page_visible_with, pages, pages_for, topbar_installed};
 #[cfg(test)]
@@ -62,16 +62,30 @@ mod tests {
     fn display_rows_arrange_only_several_displays() {
         let arranged = |rows: &[Row]| rows.iter().filter(|r| matches!(r, Row::Arrange(_))).count();
         for n in [0, 1] {
-            let rows = display_rows_for(n);
+            let rows = display_rows_for(n, Some(true));
             assert_eq!(arranged(&rows), 0);
             assert!(!rows.iter().any(|r| matches!(r, Row::Switch(_, _, Op::BarHere))));
         }
         for n in [2, 3] {
-            let rows = display_rows_for(n);
+            let rows = display_rows_for(n, Some(true));
             assert_eq!(arranged(&rows), 4);
             assert!(matches!(&rows[1..5], [Row::Arrange(0), Row::Arrange(1), Row::Arrange(2), Row::Arrange(3)]));
-            assert_eq!(rows.len(), display_rows_for(1).len() + 4 + usize::from(topbar_installed()));
+            assert_eq!(rows.len(), display_rows_for(1, Some(true)).len() + 4 + usize::from(topbar_installed()));
         }
+    }
+
+    #[test]
+    fn adaptive_brightness_row_hints_only_when_sensor_absent() {
+        let present = display_rows_for(1, Some(true));
+        assert!(present.iter().any(|r| matches!(r, Row::Switch(_, _, Op::AdaptiveBrightness))));
+        assert!(!present.iter().any(|r| matches!(r, Row::Hint(inner, _) if matches!(inner.as_ref(), Row::Switch(_, _, Op::AdaptiveBrightness)))));
+
+        let absent = display_rows_for(1, Some(false));
+        assert!(absent.iter().any(|r| matches!(r, Row::Hint(inner, h) if matches!(inner.as_ref(), Row::Switch(_, _, Op::AdaptiveBrightness)) && !h.is_empty())));
+
+        let probing = display_rows_for(1, None);
+        assert!(probing.iter().any(|r| matches!(r, Row::Switch(_, _, Op::AdaptiveBrightness))));
+        assert_eq!(present.len(), absent.len());
     }
 
     #[test]

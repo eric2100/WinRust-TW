@@ -26,7 +26,7 @@ pub(in crate::fly) enum Shown {
 
 /// The folder row Windows 11 has in place of Administrative Tools, Accessories, System Tools and Windows PowerShell.
 pub(super) fn windows_tools() -> &'static str {
-    t!("Инструменты Windows", "Windows Tools", ar: "أدوات Windows", ja: "Windows ツール", pt: "Ferramentas do Windows", zh: "Windows 工具", es: "Herramientas de Windows", de: "Windows-Tools", fr: "Outils Windows", tr: "Windows Araçları", tw: "Windows 工具", ko: "Windows 도구", uk: "Інструменти Windows")
+    t!("Инструменты Windows", "Windows Tools", ar: "أدوات Windows", ja: "Windows ツール", pt: "Ferramentas do Windows", zh: "Windows 工具", es: "Herramientas de Windows", de: "Windows-Tools", fr: "Outils Windows", tr: "Windows Araçları", tw: "Windows 工具", ko: "Windows 도구", uk: "Інструменти Windows", pl: "Narzędzia Windows")
 }
 
 /// How Windows' own Start shows an entry. `folder`: its Start menu folder (None at the top), `target`: what it opens, in lower
@@ -60,6 +60,19 @@ pub(in crate::fly) fn shown_like_windows(folder: Option<&str>, name: &str, targe
         return Shown::Tool;
     }
     Shown::App
+}
+
+/// Does the text of a `.url` file start a program, as the shortcuts of game launchers do (`steam://rungameid/…`)? A web
+/// link, a mail address or a file is no app.
+pub(in crate::fly) fn url_starts_app(text: &str) -> bool {
+    let url = text.lines().map(str::trim)
+        .skip_while(|l| !l.eq_ignore_ascii_case("[InternetShortcut]")).skip(1)
+        .take_while(|l| !l.starts_with('['))
+        .find_map(|l| l.split_once('=').filter(|(k, _)| k.trim().eq_ignore_ascii_case("URL")).map(|(_, v)| v.trim()));
+    let Some((scheme, _)) = url.and_then(|u| u.split_once(':')) else { return false };
+    scheme.len() > 1 // "C:\…" is a path
+        && scheme.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+        && !["http", "https", "ftp", "file", "mailto"].iter().any(|s| scheme.eq_ignore_ascii_case(s))
 }
 
 /// The file an Apps folder item of a desktop app opens, in lower case: its id is that path, often below a known folder

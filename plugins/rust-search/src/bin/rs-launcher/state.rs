@@ -133,6 +133,17 @@ impl St {
 }
 thread_local!(static ST: RefCell<St> = RefCell::new(St::default()));
 
+// A sent message can arrive while the state is borrowed. Defer instead of panicking.
+pub(super) fn idle_for_reload() -> bool {
+    ST.with(|state| state.try_borrow().is_ok_and(|s| {
+        s.ta == 0.0 && s.alpha == 0.0 && !s.busy && !s.stale && !s.checking_drives && !s.recheck_drives
+            && s.rename.is_none() && s.menu.is_none() && s.purge.is_none() && s.enter.is_none()
+            && s.pending_input.is_none() && s.edit.composing.is_none() && !s.edit.drag
+            // The regular logon task would run these commands a second time.
+            && !s.mods.iter().any(|m| matches!(m, winrust_common::mods::Mod::Startup { .. }))
+    }))
+}
+
 // Keep borrows short: window messages re-enter the proc, so never call Win32 from inside `f`.
 pub(crate) fn st<R>(f: impl FnOnce(&mut St) -> R) -> R {
     ST.with(|s| f(&mut s.borrow_mut()))
@@ -153,6 +164,16 @@ pub(crate) fn ask(q: &str) -> Vec<String> {
     winrust_common::search::ask_all(q)
 }
 
+/// Asks every drive's service; if nothing matched, retries with the query flipped to the opposite keyboard layout.
+pub(crate) fn ask_with_layout(q: &str) -> Vec<String> {
+    let found = ask(q);
+    if !found.is_empty() {
+        return found;
+    }
+    let flipped = winrust_common::search::flip_layout(q);
+    if flipped == q { found } else { ask(&flipped) }
+}
+
 pub(crate) fn is_app(path: &str) -> bool {
     let l = path.to_lowercase();
     l.ends_with(".lnk") && l.contains("\\start menu\\programs\\")
@@ -164,7 +185,7 @@ pub(crate) fn labels(path: &str) -> (String, String) {
     if let Some((a, b, ..)) = quick::split(path) {
         return (a.into(), b.into());
     }
-    let application = || t!("Приложение", "Application", ar: "التطبيق", ja: "アプリケーション", pt: "Aplicativo", zh: "应用", es: "Aplicación", de: "Anwendung", tr: "Uygulama", tw: "應用程式", ko: "앱", uk: "Програма").to_string();
+    let application = || t!("Приложение", "Application", ar: "التطبيق", ja: "アプリケーション", pt: "Aplicativo", zh: "应用", es: "Aplicación", de: "Anwendung", tr: "Uygulama", tw: "應用程式", ko: "앱", uk: "Програма", pl: "Aplikacja").to_string();
     // an app found by its name in the Apps folder (a Store app has no file to show)
     if let Some(id) = apps::id_of(path) {
         return (apps::name_of(path).unwrap_or_else(|| id.to_string()), application());
@@ -186,14 +207,14 @@ pub(crate) fn run_labels(line: &str, src: Option<run::Src>) -> (String, String) 
     };
     let known = run::describe(line).map(desc); // a typed or recent command we know gets its description too
     match src {
-        Some(run::Src::Typed) => (line.to_string(), known.unwrap_or(t!("Выполнить", "Run", ar: "تشغيل", ja: "実行", pt: "Executar", zh: "运行", es: "Ejecutar", de: "Ausführen", fr: "Exécuter", tr: "Çalıştır", tw: "執行", ko: "실행", uk: "Виконати")).into()),
+        Some(run::Src::Typed) => (line.to_string(), known.unwrap_or(t!("Выполнить", "Run", ar: "تشغيل", ja: "実行", pt: "Executar", zh: "运行", es: "Ejecutar", de: "Ausführen", fr: "Exécuter", tr: "Çalıştır", tw: "執行", ko: "실행", uk: "Виконати", pl: "Uruchom")).into()),
         Some(run::Src::Folder) => {
             let (dir, name) = line.trim_end_matches('\\').rsplit_once('\\').unwrap_or(("", line));
             (format!("{name}{}", if line.ends_with('\\') { "\\" } else { "" }), dir.to_string())
         }
         Some(run::Src::Known(i)) => (line.to_string(), desc(i).into()),
-        Some(run::Src::Program) => (line.to_string(), t!("Программа", "Program", ar: "البرنامج", ja: "プログラム", pt: "Programa", zh: "程序", es: "Programa", de: "Programm", fr: "Programme", tw: "程式", ko: "프로그램", uk: "Програма").into()),
-        _ => (line.to_string(), known.map_or(t!("Недавнее", "Recent", ar: "الأخيرة", ja: "最近", pt: "Recentes", zh: "最近", es: "Recientes", de: "Zuletzt verwendet", fr: "Récents", tr: "Son kullanılanlar", tw: "最近", ko: "최근 항목", uk: "Нещодавнє").into(), |d| format!("{}  \u{00B7}  {d}", t!("Недавнее", "Recent", ar: "الأخيرة", ja: "最近", pt: "Recentes", zh: "最近", es: "Recientes", de: "Zuletzt verwendet", fr: "Récents", tr: "Son kullanılanlar", tw: "最近", ko: "최근 항목", uk: "Нещодавнє")))),
+        Some(run::Src::Program) => (line.to_string(), t!("Программа", "Program", ar: "البرنامج", ja: "プログラム", pt: "Programa", zh: "程序", es: "Programa", de: "Programm", fr: "Programme", tw: "程式", ko: "프로그램", uk: "Програма", pl: "Program").into()),
+        _ => (line.to_string(), known.map_or(t!("Недавнее", "Recent", ar: "الأخيرة", ja: "最近", pt: "Recentes", zh: "最近", es: "Recientes", de: "Zuletzt verwendet", fr: "Récents", tr: "Son kullanılanlar", tw: "最近", ko: "최근 항목", uk: "Нещодавнє", pl: "Ostatnie").into(), |d| format!("{}  \u{00B7}  {d}", t!("Недавнее", "Recent", ar: "الأخيرة", ja: "最近", pt: "Recentes", zh: "最近", es: "Recientes", de: "Zuletzt verwendet", fr: "Récents", tr: "Son kullanılanlar", tw: "最近", ko: "최근 항목", uk: "Нещодавнє", pl: "Ostatnie")))),
     }
 }
 

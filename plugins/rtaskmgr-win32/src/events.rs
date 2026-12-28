@@ -114,7 +114,13 @@ pub(crate) fn run_loop(app: Rc<App>, show: bool) {
                 Some(0)
             }
             WM_MOUSEWHEEL => {
-                a.on_wheel(((w >> 16) & 0xFFFF) as i16);
+                let delta = ((w >> 16) & 0xFFFF) as i16;
+                // Shift turns the wheel sideways, as in Explorer: down goes right
+                if w & MK_SHIFT != 0 { a.on_hwheel(delta.saturating_neg()) } else { a.on_wheel(delta) }
+                Some(0)
+            }
+            WM_MOUSEHWHEEL => {
+                a.on_hwheel(((w >> 16) & 0xFFFF) as i16);
                 Some(0)
             }
             winrust_common::touch::WM_GESTURENOTIFY => unsafe {
@@ -148,6 +154,10 @@ pub(crate) fn run_loop(app: Rc<App>, show: bool) {
                 a.on_startup_read();
                 Some(0)
             }
+            STARTUP_SET => {
+                a.on_startup_set();
+                Some(0)
+            }
             WM_TIMER if w == REPAINT_TIMER => unsafe {
                 KillTimer(hwnd, w);
                 InvalidateRect(hwnd, std::ptr::null(), 0);
@@ -165,7 +175,8 @@ pub(crate) fn run_loop(app: Rc<App>, show: bool) {
             }
             WM_CTLCOLOREDIT => unsafe {
                 // поле поиска: цвета как у плашки в шапке
-                let th = a.ui.borrow().th;
+                let Ok(ui) = a.ui.try_borrow() else { return None };
+                let th = ui.th;
                 winapi::um::wingdi::SetTextColor(w as _, th.text.c());
                 winapi::um::wingdi::SetBkColor(w as _, th.panel.c());
                 Some(a.edit_brush.get())
@@ -252,10 +263,16 @@ pub(crate) fn run_loop(app: Rc<App>, show: bool) {
     })
     .unwrap();
     let a = app.clone();
-    let _search_keys = nwg::bind_raw_event_handler(&app.search.handle, 0x10002, move |_, msg, w, _| -> Option<isize> {
+    let _search_keys = nwg::bind_raw_event_handler(&app.search.handle, 0x10002, move |edit, msg, w, _| -> Option<isize> {
         match (msg, w) {
             (WM_GETDLGCODE, _) => Some(EDIT_KEYS),
             (WM_CHAR, 9 | 13 | 27) => Some(0),
+            (WM_CHAR, winrust_common::edits::CTRL_BACKSPACE) => {
+                if a.search.selection().end > 0 { // avoid EN_CHANGE and a list rebuild when there is nothing to delete
+                    unsafe { winrust_common::edits::delete_word(edit.cast()) };
+                }
+                Some(0)
+            }
             (WM_KEYDOWN, _) => a.on_search_key(hwnd, w as u32).then_some(0),
             _ => None,
         }

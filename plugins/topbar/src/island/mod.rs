@@ -16,23 +16,29 @@ use crate::agent;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering::Relaxed};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetKeyState};
 
+mod canvas;
 mod card;
 mod draw;
 mod feed;
 mod gfx;
 mod layout;
 mod screens;
+mod surface;
 mod tick;
 mod wnd;
 
 use draw::*;
-pub(crate) use feed::{keys, note, remind, update};
+pub(crate) use draw::{decode_island_opacity, encode_island_opacity};
+pub(crate) use feed::{brightness, keys, language, remind, update};
 use feed::{covered, poll_media, vol_glyph};
 use gfx::*;
+pub(crate) use gfx::gp_rounded;
 use layout::*;
 pub(crate) use layout::{alerting, alerts_enabled, hud_on, preview_size, SIZES};
 use layout::hit;
+use surface::*;
 use tick::*;
+pub(crate) use tick::volume_changed;
 pub(crate) use wnd::wake;
 use wnd::proc;
 
@@ -97,6 +103,7 @@ enum Size {
 /// What the open island's buttons do.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Btn {
+    Source,
     Seek,
     Prev,
     Play,
@@ -159,7 +166,11 @@ struct State {
     pt: (i32, i32),   // where the pointer was last seen on the island
     moved: u64,       // and when it last moved there
     hot: Option<Btn>, // the button under the pointer
+    hot_f: f32,   // eased 0..1 hover amount for the button under the pointer
     hud: Option<Hud>,
+    fg: HWND,        // foreground window when the island opened; a switch folds it back to rest
+    fg_set: bool,    // `fg` was recorded (it may legitimately be zero on the desktop)
+    had_media: bool, // a player was showing on the last step: its session ending folds the island back too
     track: String, // the last title seen, to notice a new one
     phase: f32,    // the equalizer's animation clock
     shown: bool,
@@ -184,7 +195,7 @@ struct State {
 thread_local! {
     static ST: RefCell<State> = const { RefCell::new(State {
         hwnd: null_mut(), w: 0.0, h: 0.0, vw: 0.0, vh: 0.0, alpha: 0.0, hover: false, pinned: false, block: false, enter: 0, left: 0, pt: (0, 0), moved: 0,
-        hot: None, hud: None, track: String::new(), phase: 0.0, shown: false, through: true, dirty: false, last_frame: None, last_draw: 0,
+        hot: None, hot_f: 0.0, hud: None, fg: null_mut(), fg_set: false, had_media: false, track: String::new(), phase: 0.0, shown: false, through: true, dirty: false, last_frame: None, last_draw: 0,
         last_poll: 0, last_watch: 0, last_top: 0, burst: 0, timer_end: 0, vol: None, out: String::new(), ac: None, bright: None,
         last_bright: 0, out_until: 0,
     }) };
@@ -289,6 +300,14 @@ mod tests {
     }
 
     #[test]
+    fn switching_windows_folds_the_open_island_back_to_rest() {
+        assert!(foreground_switched(0x100, 0x200));
+        assert!(foreground_switched(0, 0x200), "leaving the desktop for an app is a switch too");
+        assert!(!foreground_switched(0x100, 0x100));
+        assert!(!foreground_switched(0x100, 0), "a transient empty foreground is not a switch");
+    }
+
+    #[test]
     fn the_line_at_rest_is_tiny() {
         assert!(NUB.0 <= 40.0 && NUB.1 <= 4.0 && NUB_ALPHA <= 0.5);
     }
@@ -312,7 +331,7 @@ mod tests {
                 let (w, h) = (sc(size.0 as i32), sc(size.1 as i32));
                 let b = buttons(w, h, has_media, timer, date_w);
                 // the date is a button only without a player, and only once it has been drawn
-                assert_eq!(b.len(), if has_media { 8 } else if date_w > 0 { 5 } else { 4 });
+                assert_eq!(b.len(), if has_media { 9 } else if date_w > 0 { 5 } else { 4 });
                 assert!(b.iter().all(|(r, _)| r.left >= 0 && r.right <= w && r.top >= 0 && r.bottom <= h && r.left < r.right));
                 for (i, (a, _)) in b.iter().enumerate() {
                     for (c, _) in &b[i + 1..] {
@@ -326,5 +345,64 @@ mod tests {
     #[test]
     fn minutes_and_seconds() {
         assert_eq!((mmss(0), mmss(59_999), mmss(600_000), mmss(-5)), ("0:00".into(), "0:59".into(), "10:00".into(), "0:00".into()));
+    }
+
+    #[test]
+    fn island_opacity_follows_taskbar_by_default_and_overrides_explicitly() {
+        // Default (0 = Follow taskbar) preserves legacy behavior in every style.
+        assert_eq!(decode_island_opacity(0), None);
+        assert_eq!(encode_island_opacity(None), 0);
+        assert_eq!(resolve_island_opacity(100, 0, false), 100);
+        assert_eq!(resolve_island_opacity(70, 0, false), 70);
+        assert_eq!(resolve_island_opacity(0, 0, false), 40);
+        assert_eq!(resolve_island_opacity(0, 0, true), 100);
+
+        // Explicit 0% works even if the taskbar is 100% solid, including in Oxid/macOS.
+        assert_eq!(encode_island_opacity(Some(0)), 1);
+        assert_eq!(decode_island_opacity(1), Some(0));
+        assert_eq!(resolve_island_opacity(100, 1, false), 0);
+        assert_eq!(resolve_island_opacity(100, 1, true), 0);
+
+        // Explicit 100% works even if the taskbar is 0% transparent (#3290).
+        assert_eq!(encode_island_opacity(Some(100)), 101);
+        assert_eq!(decode_island_opacity(101), Some(100));
+        assert_eq!(resolve_island_opacity(0, 101, false), 100);
+        assert_eq!(resolve_island_opacity(0, 101, true), 100);
+
+        // Intermediate values and out-of-range clamping.
+        for pct in [30u8, 50, 55, 70, 80, 85] {
+            let encoded = encode_island_opacity(Some(pct));
+            assert_eq!(decode_island_opacity(encoded), Some(pct));
+            assert_eq!(resolve_island_opacity(0, encoded, false), pct);
+            assert_eq!(resolve_island_opacity(100, encoded, true), pct);
+        }
+        assert_eq!(encode_island_opacity(Some(255)), 101);
+        assert_eq!(decode_island_opacity(500), Some(100));
+        assert_eq!(resolve_island_opacity(250, 0, false), 100);
+        assert_eq!(resolve_island_opacity(0, u32::MAX, false), 100);
+    }
+
+    #[test]
+    fn island_opacity_alpha_conversion_and_compositing() {
+        assert_eq!(opacity_to_alpha(0), 0);
+        assert_eq!(opacity_to_alpha(40), 102);
+        assert_eq!(opacity_to_alpha(50), 128);
+        assert_eq!(opacity_to_alpha(100), 255);
+        assert_eq!(opacity_to_alpha(200), 255);
+
+        let bg = 0x0020_4060;
+        let text = 0x00FF_FFFF;
+        // 100% solid: background and text both keep full alpha inside mask.
+        assert_eq!(composite_island_pixel(bg, bg, 255, 255, 255), 0xFF20_4060);
+        assert_eq!(composite_island_pixel(bg, text, 255, 255, 255), 0xFFFF_FFFF);
+        // 0% transparent background: background disappears, text stays fully opaque.
+        assert_eq!(composite_island_pixel(bg, bg, 0, 255, 255), 0x0000_0000);
+        assert_eq!(composite_island_pixel(bg, text, 0, 255, 255), 0xFFFF_FFFF);
+        // Translucent background (50%): background fades, text stays opaque, animation fade scales both.
+        assert_eq!(composite_island_pixel(bg, bg, 128, 255, 255), 0x8010_2030);
+        assert_eq!(composite_island_pixel(bg, text, 128, 255, 255), 0xFFFF_FFFF);
+        assert_eq!(composite_island_pixel(bg, text, 128, 255, 128), 0x8080_8080);
+        // Outside mask: always zero.
+        assert_eq!(composite_island_pixel(bg, text, 255, 0, 255), 0);
     }
 }

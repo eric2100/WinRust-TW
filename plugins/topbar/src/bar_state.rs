@@ -39,29 +39,21 @@ pub(crate) const CPU_METER: i32 = -18;
 pub(crate) const KEYB: i32 = -17; // touch keyboard button, in the same pill (#195)
 pub(crate) const DEV_I: i32 = -31; // the connected devices' batteries, at the end of the system pill
 pub(crate) const BELL: i32 = -30; // the macOS style's notification bell, left of the clock (clear of WinRust's own ids, which grow downwards)
-// The right group: the language label, then one pill with the wifi, the volume and (on a laptop) the battery with its
-// percentage. layout() adds these up and paint() draws them at the same offsets, so the group is as wide as it draws.
-pub(crate) const SYS_LANG: i32 = 42; // the language label's slot
-pub(crate) const SYS_WIFI: i32 = 32; // the wifi icon's slot
-pub(crate) const SYS_VOL: i32 = 22; // the volume glyph
-pub(crate) const SYS_BAT_W: i32 = 22; // the battery itself
-pub(crate) const SYS_BAT_PCT: i32 = 40; // the percentage next to it
-pub(crate) const SYS_BAT: i32 = SYS_BAT_W + 8 + SYS_BAT_PCT; // 70: the battery and the percentage
-pub(crate) const SYS_DEV: i32 = 58; // one connected device: its glyph and percentage
-pub(crate) const SYS_END: i32 = 2; // air after the last icon, inside the pill
 pub(crate) const CLOCK_PAD: i32 = 6; // air on each side of the clock block
 pub(crate) const CLOCK_MIN: i32 = 72; // a short date ("1/1/2026") must not make the block hug its edges
 pub(crate) const SYS_GRP: i32 = -11; // hover key of the one pill around wifi + volume + battery (they open the same panel)
 pub(crate) const START_CHANGED: u32 = WM_APP + 22;
 pub(crate) const WIN_START: u32 = WM_APP + 10; // posted by the keyboard hook: Win key pressed alone
-pub(crate) const ALT_TAB: u32 = WM_APP + 11; // posted by the keyboard hook: Alt+Tab (wp 1 = Shift held: backwards)
+pub(crate) const ALT_TAB: u32 = WM_APP + 11; // posted by the keyboard hook: Alt+Tab (wp 1 = backwards, lp 1 = move by row)
 pub(crate) const WIN_TAB: u32 = WM_APP + 90; pub(crate) const BAR_TOGGLE: u32 = WM_APP + 91; // hook: Win+Tab (#1424) / toggle bar (#2950)
+pub(crate) const HIDE_FLYOUTS: u32 = WM_APP + 92; // posted by the keyboard hook: Show desktop closes our flyouts first
 pub(crate) const ALT_UP: u32 = WM_APP + 12; // posted by the keyboard hook: Alt released while switching (wp 1 = Esc: cancel)
 pub(crate) static SWITCHING: AtomicBool = AtomicBool::new(false); // Alt+Tab switcher open (the hook thread reads it)
 pub(crate) static HOT_TASKVIEW: AtomicBool = AtomicBool::new(false); // pointer is on the bar's Task View button (outside-click hook reads it)
 pub(crate) static FULLSCREEN: AtomicBool = AtomicBool::new(false);
 pub(crate) static DESK_HIDE: AtomicBool = AtomicBool::new(false); // the desktop in front and the pointer away from the bar for 2 s
 pub(crate) static BAR: AtomicIsize = AtomicIsize::new(0); // the bar window, for the hook thread
+pub(crate) static OWN_APPBAR: AtomicIsize = AtomicIsize::new(0); // bar being registered via ABM_NEW, before BAR is stored
 pub(crate) static HOST_HWND: AtomicIsize = AtomicIsize::new(0); // our Shell_TrayWnd host, readable from any thread
 pub(crate) static CLOSING: AtomicBool = AtomicBool::new(false); // close_bar handoff to Explorer is in progress
 pub(crate) const WIN_NUM: u32 = WM_APP + 15; // posted by the keyboard hook: Win+1..9 (wp 0..8) = the n-th button of the bar
@@ -70,6 +62,8 @@ pub(crate) const FOCUS_WIN: u32 = WM_APP + 44; // posted by fly::focus_when_show
 pub(crate) const TOAST: u32 = WM_APP + 20; // posted by notif::poll: new notifications wait in notif::FRESH
 pub(crate) const VOLUME_READ: u32 = WM_APP + 29; // posted by poll_volume's thread: a new volume or output device
 pub(crate) const BRIGHTNESS_READ: u32 = WM_APP + 30; // posted by poll_brightness_osd's thread: panel brightness and AC state
+pub(crate) const DESKTOP_CHANGED: u32 = WM_APP + 31; // posted by desk_osd watcher when the active virtual desktop changes
+pub(crate) const BRIGHTNESS_SET: u32 = WM_APP + 32; // posted by bar_wheel's worker: wheel brightness level (0..=100)
 pub(crate) const NEXT_LANG: u32 = WM_APP + 16; // posted by the keyboard hook: Win+Space (wp 1 = Shift held: previous layout)
 pub(crate) const FLASH_TIMER: usize = 47; // the blink of a window asking for attention
 pub(crate) const DIM_TIMER: usize = 49; // idle taskbar dimming fade and hover poll
@@ -80,7 +74,7 @@ pub(crate) const TILE_WINDOWS: u32 = WM_APP + 19; // posted by the keyboard hook
 pub(crate) const TILER: u32 = WM_APP + 77; // posted by the keyboard hook: a tiler shortcut (wp = tiler::Command)
 pub(crate) const HDR_DONE: u32 = WM_APP + 45; // posted by quick::hdr_key: how switching HDR went (wp, see hdr_text)
 pub(crate) const VOLKEY: u32 = WM_APP + 14; // posted by the keyboard hook: a volume key (wp 0 up, 1 down, 2 mute)
-pub(crate) const WIN_PANEL: u32 = WM_APP + 39; // Win+A / N / P without Explorer
+pub(crate) const WIN_PANEL: u32 = WM_APP + 39; // Win+A / G / N / P without Explorer
 pub(crate) const WIN_V: u32 = WM_APP + 18; // posted by the keyboard hook: Win+V with no explorer (our clipboard history, #171)
 pub(crate) const WIN_ARROW: u32 = WM_APP + 26; // posted by the keyboard hook: Win+arrow with no explorer (wp 0 left, 1 right, 2 up, 3 down; lp 1 = Shift)
 pub(crate) const WIN_MIN: u32 = WM_APP + 25; // posted by the keyboard hook with no explorer: wp 0 Win+M, 1 Win+Shift+M, 2 Win+Home
@@ -134,8 +128,8 @@ pub(crate) struct Cds {
 }
 /// The bar's small settings: a number in a file of its own, 0 = the default. Read once, the paint code asks for them all the time.
 #[derive(Clone, Copy)]
-pub(crate) enum Opt { NoSearch, NoTaskView, NoGear, StartFirst, Keyboard, BigAltTab, HideDelay, SearchPill, FontPct, NoToasts, CpuWidget, MemWidget, NoStore, NoAltHover, MenuClick, OwnMonitor, PrtScRegion, NoKill, NeverCombine, PreviewGlass, AppIconPx, Island, IslandNotch, IslandSlim, NetWidget, NoSnip, FitContent, IslandKeepOpen, IndicatorStyle, StartGrid, StartWin7, NoDiscordCount, IslandRest, IslandQuiet, StartAll, ShotAlways, ShotNoClip, ShotNoFile, ShotFormat, ShotQuality, ShotUpload, ShotKey, GroupClick, NoDragSnap, TrayIconPx, GpuWidget, RecycleBin, NoLang, NoStartPins, NoIconContrast, Spacing, PowerOrder, MidNew, CompactStats, IslandStats, IslandSpeed, IslandDelay, IslandFullscreen, FloatDock, StartRecent, NoMenuHints, DragCancel, NavigationIconPx, RecNoSound, SecondNoStart, SecondNoPins, SecondNoTray, SecondNoClock, SecondNoWidgets, HideTrayIcons, Attention, NoStartSearch, ShotLens, ColorRgb, ShotHint, IslandAlertSize, DimIdle, DimStrength, DimDelay, NoNet, NoSound, NoClock, WheelWindow, NoChargeAnim, StartProgram, PrtScWindows, PreviewDelay, DockSpace, SideTitles, NoLowBattery, RecMic, IslandAllScreens, AltTabPointer, NoEmoji, FlatBar, SystemIcons, HideStartPower, NoDeviceBattery, NoVolKeys, WheelVolIcon, HideSlide, NoPowerConfirm, StartLogo, ClassicFlyouts, CalClock, CalNoReminders, CalNoNotifs, ShotAutoCopy }
-pub(crate) const OPTS: [(Opt, &str); 108] = [
+pub(crate) enum Opt { NoSearch, NoTaskView, NoGear, StartFirst, Keyboard, BigAltTab, HideDelay, SearchPill, FontPct, NoToasts, CpuWidget, MemWidget, NoStore, NoAltHover, MenuClick, OwnMonitor, PrtScRegion, NoKill, NeverCombine, PreviewGlass, AppIconPx, Island, IslandNotch, IslandSlim, NetWidget, NoSnip, FitContent, IslandKeepOpen, IndicatorStyle, StartGrid, StartWin7, NoDiscordCount, IslandRest, IslandQuiet, StartAll, ShotAlways, ShotNoClip, ShotNoFile, ShotFormat, ShotQuality, ShotKey, GroupClick, NoDragSnap, TrayIconPx, GpuWidget, RecycleBin, NoLang, NoStartPins, NoIconContrast, Spacing, PowerOrder, MidNew, CompactStats, IslandStats, IslandSpeed, IslandDelay, IslandFullscreen, FloatDock, StartRecent, NoMenuHints, DragCancel, NavigationIconPx, RecNoSound, SecondNoStart, SecondNoPins, SecondNoTray, SecondNoClock, SecondNoWidgets, HideTrayIcons, Attention, NoStartSearch, ShotLens, ColorRgb, ShotHint, IslandAlertSize, DimIdle, DimStrength, DimDelay, NoNet, NoSound, NoClock, WheelWindow, NoChargeAnim, StartProgram, PrtScWindows, PreviewDelay, DockSpace, SideTitles, NoLowBattery, RecMic, IslandAllScreens, AltTabPointer, NoEmoji, FlatBar, SystemIcons, HideStartPower, NoDeviceBattery, NoVolKeys, WheelVolIcon, HideSlide, SecondNoSearch, NoPowerConfirm, StartLogo, ClassicFlyouts, CalClock, CalNoReminders, CalNoNotifs, ShotAutoCopy, NoBarHibernate, OpenHere, JoinCopies, NoWinNum, IslandOpacity, IslandNoOpen, CalJump, WheelBright, NotifySide, NoBatteryPct }
+pub(crate) const OPTS: [(Opt, &str); 118] = [
     (Opt::NoSearch, "topbar-no-search.txt"),
     (Opt::NoTaskView, "topbar-no-taskview.txt"),
     (Opt::NoGear, "topbar-no-gear.txt"),
@@ -176,7 +170,6 @@ pub(crate) const OPTS: [(Opt, &str); 108] = [
     (Opt::ShotNoFile, "topbar-shot-no-file.txt"),
     (Opt::ShotFormat, "topbar-shot-format.txt"),
     (Opt::ShotQuality, "topbar-shot-quality.txt"),
-    (Opt::ShotUpload, "topbar-shot-upload.txt"),
     (Opt::ShotKey, "topbar-shot-key.txt"),
     (Opt::GroupClick, "topbar-group-click.txt"), // grouped button left-click: 0 default, 1 last active (minimize), 2 last active (cycle)
     (Opt::NoDragSnap, "topbar-no-drag-snap.txt"), // 1: dropping a window on a screen edge leaves it as it is (#936)
@@ -234,7 +227,7 @@ pub(crate) const OPTS: [(Opt, &str); 108] = [
     (Opt::NoDeviceBattery, "topbar-no-device-battery.txt"), // 1: hide Bluetooth and wireless device battery icons from the taskbar
     (Opt::NoVolKeys, "topbar-no-volume-keys.txt"), // 1: the volume keys reach Volume2 and the like first (#3235)
     (Opt::WheelVolIcon, "topbar-wheel-volume-icon.txt"), // 1: the wheel changes the volume only over the sound icon (#3244)
-    (Opt::HideSlide, "topbar-hide-slide.txt"), // auto-hide slide animation: 0 normal, 1 fast, 2 off
+    (Opt::HideSlide, "topbar-hide-slide.txt"), (Opt::SecondNoSearch, "topbar-second-no-search.txt"), // auto-hide slide animation: 0 normal, 1 fast, 2 off; 1: no Search on the second screens' bars
     (Opt::NoPowerConfirm, "topbar-no-power-confirm.txt"), // 1: skip confirmation before power actions (#2905)
     (Opt::StartLogo, "topbar-start-icon.txt"),
     (Opt::ClassicFlyouts, "topbar-classic-flyouts.txt"), // 1: separate Windows 10-style volume and network flyouts (#2709)
@@ -242,6 +235,15 @@ pub(crate) const OPTS: [(Opt, &str); 108] = [
     (Opt::CalNoReminders, "topbar-cal-no-reminders.txt"), // 1: hide Reminders section in Calendar flyout (#2709)
     (Opt::CalNoNotifs, "topbar-cal-no-notifs.txt"), // 1: hide Notifications section in Calendar flyout (#2709)
     (Opt::ShotAutoCopy, "topbar-shot-autocopy.txt"), // 1: auto-copy captures and show an edit notice
+    (Opt::NoBarHibernate, "topbar-no-bar-hibernate.txt"), // 1: hide Hibernate from the taskbar power pill (#3276)
+    (Opt::OpenHere, "topbar-open-here.txt"), // an app clicked on a bar comes to that bar's monitor: 0 never, 1 when it is opened, 2 also when it runs already
+    (Opt::JoinCopies, "topbar-join-copies.txt"), // 1: another copy of a pinned program joins its pin
+    (Opt::NoWinNum, "topbar-no-win-num.txt"), // 1: Win+1..9 go to other programs, e.g. komorebi (#3322)
+    (Opt::IslandOpacity, "topbar-island-opacity.txt"), // 0: follow taskbar; 1..=101: explicit 0..=100%
+    (Opt::IslandNoOpen, "topbar-island-no-open.txt"), // 1: a click on the track in the island does not open its player
+    (Opt::CalJump, "topbar-cal-jump.txt"), (Opt::WheelBright, "topbar-wheel-brightness.txt"), // 1: calendar months jump; 1: wheel on left/top half adjusts brightness (#3271)
+    (Opt::NotifySide, "topbar-notify-side.txt"), // notification position (standard & floating): 0 right (default), 1 left
+    (Opt::NoBatteryPct, "topbar-no-battery-pct.txt"), // 1: hide the PC battery percentage text beside the icon
 ];
 thread_local! {
     pub(crate) static HOST: Cell<HWND> = const { Cell::new(null_mut()) };
@@ -278,7 +280,6 @@ thread_local! {
 pub(crate) static SCALE_BITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3F80_0000); // 1.0f32 shared across worker threads
 // ---------- taskbar / appbar ----------
 pub(crate) const FCELL: i32 = 38;
-
 /// The first arm that matches takes a tick: HOST_TIMER was once 45, a number `bar_timer` uses for a drag, and never ran.
 #[test]
 fn named_bar_timers_do_not_reuse_a_number_of_bar_timer() {

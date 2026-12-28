@@ -65,6 +65,55 @@ pub(crate) fn should_poll_power_overlay(tick: u32, has_battery: bool, battery_sa
     has_battery && !battery_saver_flag && tick.is_multiple_of(5)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PowerAction { None, Battery, Resume }
+
+pub(crate) fn power_broadcast_action(wp: WPARAM) -> PowerAction {
+    match wp {
+        0x000A => PowerAction::Battery, // PBT_APMPOWERSTATUSCHANGE
+        0x0007 | 0x0012 => PowerAction::Resume, // PBT_APMRESUMESUSPEND | PBT_APMRESUMEAUTOMATIC
+        _ => PowerAction::None,
+    }
+}
+
+/// Handles `WM_POWERBROADCAST` on the bar window: refreshes battery immediately and re-syncs fullscreen/work-area on resume.
+pub(crate) unsafe fn on_power_broadcast(hwnd: HWND, wp: WPARAM) -> bool {
+    let act = power_broadcast_action(wp);
+    if act == PowerAction::None { return false; }
+    refresh_battery(true);
+    repaint_if_changed(hwnd, false);
+    if matches!(fly::open_kind(), Some(fly::Kind::Quick)) { fly::invalidate(); }
+    if act == PowerAction::Resume { reset_drift_gate(); fs_update(hwnd); }
+    true
+}
+
+/// Reads current battery percentage, AC status, charging flag, and battery saver state from Windows.
+pub(crate) unsafe fn refresh_battery(poll_overlay: bool) {
+    let mut p: SYSTEM_POWER_STATUS = zeroed();
+    let ok = GetSystemPowerStatus(&mut p) != 0 && p.BatteryFlag & 128 == 0 && p.BatteryLifePercent <= 100;
+    BAT.set(if ok { (p.BatteryLifePercent as i32, p.ACLineStatus == 1) } else { (-1, false) });
+    CHARGING.store(ok && p.BatteryFlag & 8 != 0, Relaxed);
+    let os_saver = ok && p.SystemStatusFlag == 1;
+    if os_saver {
+        SAVER.store(true, Relaxed);
+    } else if !ok {
+        SAVER.store(false, Relaxed);
+    } else if poll_overlay {
+        SAVER.store(winrust_common::power_mode::chosen() == Some(winrust_common::power_mode::Mode::Efficiency), Relaxed);
+    }
+}
+
+/// Pure gating: WinRust pops app notifications unless Explorer owns native toast banners
+/// (visible taskbar, or hidden taskbar while Explorer itself is the Windows shell) or the user turned toasts off.
+pub(crate) fn should_pop_toasts(tray_present: bool, tray_visible: bool, explorer_shell: bool, no_toasts: bool) -> bool {
+    !no_toasts && !(tray_visible || (tray_present && explorer_shell))
+}
+
+/// Pure gating: poll WinRT notifications (and run the DB watcher) whenever WinRust pops banners or Oxid's bell is on.
+pub(crate) fn should_poll_notifs(pop: bool, mac_bell: bool) -> bool {
+    pop || mac_bell
+}
+
 /// Everything polled once a second: battery, volume, wifi, explorer, dead tray icons.
 pub(crate) fn refresh_status() {
     let n = TICK.get();
@@ -77,42 +126,40 @@ pub(crate) fn refresh_status() {
         shelf::update(); // the notch's clock and apps
         second::notches();
         shelf::retop();
-        let mut p: SYSTEM_POWER_STATUS = zeroed();
-        let ok = GetSystemPowerStatus(&mut p) != 0 && p.BatteryFlag & 128 == 0 && p.BatteryLifePercent <= 100;
-        BAT.set(if ok { (p.BatteryLifePercent as i32, p.ACLineStatus == 1) } else { (-1, false) });
-        CHARGING.store(ok && p.BatteryFlag & 8 != 0, Relaxed);
-        let os_saver = ok && p.SystemStatusFlag == 1;
-        if os_saver {
-            SAVER.store(true, Relaxed);
-        } else if !ok {
-            SAVER.store(false, Relaxed);
-        } else if should_poll_power_overlay(n, ok, os_saver) {
-            SAVER.store(winrust_common::power_mode::chosen() == Some(winrust_common::power_mode::Mode::Efficiency), Relaxed);
-        }
+        refresh_battery(should_poll_power_overlay(n, true, false));
         let fly_open = fly::any_open();
         if should_poll_volume(n, opt(Opt::NoSound) != 0, fly_open, island::alerting()) {
             poll_volume();
         }
-        let up = !find_other("Shell_TrayWnd").is_null();
+        let other_tray = find_other("Shell_TrayWnd");
+        let up = !other_tray.is_null();
+        let tray_vis = up && IsWindowVisible(other_tray) != 0;
         // asked again only for a new shell window: it walks the process list
         thread_local!(static SHELL: Cell<usize> = const { Cell::new(usize::MAX) });
         let shell = GetShellWindow() as usize;
         if SHELL.replace(shell) != shell {
             SHELL_EXPLORER.store(winrust_common::settings::explorer_shell(), Relaxed);
         }
-        if EXPLORER_UP.swap(up, Relaxed) && !up {
+        let shell_exp = SHELL_EXPLORER.load(Relaxed);
+        let was_up = EXPLORER_UP.swap(up, Relaxed);
+        if was_up && !up {
             place(BAR.load(Relaxed) as HWND); // Explorer (started for Settings) is gone and took the reserved strip with it
             // icons that apps put into Explorer's (hidden) tray went with it: ask every app to register again, now with us.
             // The empty-tray check below misses this when some icons already reached the bar.
             announce();
+        } else if !was_up && up {
+            hide_taskbar_if_shown();
         }
-        if n % 4 == 1 {
-            let pop = !up && opt(Opt::NoToasts) == 0; // Explorer shows the pop-ups itself when it is there (#223)
-            if pop || mac_dock() && i18n::style::glass_cfg().bell {
-                notif::poll(pop); // the dock's bell counts the list either way
+        let pop = should_pop_toasts(up, tray_vis, shell_exp, opt(Opt::NoToasts) != 0);
+        let mac_bell = mac_dock() && i18n::style::glass_cfg().bell;
+        notif::set_pop_allowed(pop);
+        if should_poll_notifs(pop, mac_bell) {
+            notif_watch::ensure_started();
+            if n % 4 == 1 {
+                notif::poll(pop);
             }
         }
-        lowbat::check(up);
+        lowbat::check(tray_vis || (up && shell_exp));
         // Back off during startup, then retry once a minute only if the tray is empty.
         if announce_due(n, TAPPS.with_borrow(|t| t.len())) {
             announce();
@@ -288,5 +335,32 @@ mod tests {
         assert!(should_poll_power_overlay(0, true, false));
         assert!(!should_poll_power_overlay(1, true, false));
         assert!(should_poll_power_overlay(5, true, false));
+    }
+
+    #[test]
+    fn power_broadcast_refreshes_battery_and_handles_resume() {
+        assert_eq!(power_broadcast_action(0x000A), PowerAction::Battery); // PBT_APMPOWERSTATUSCHANGE
+        assert_eq!(power_broadcast_action(0x0007), PowerAction::Resume); // PBT_APMRESUMESUSPEND
+        assert_eq!(power_broadcast_action(0x0012), PowerAction::Resume); // PBT_APMRESUMEAUTOMATIC
+        assert_eq!(power_broadcast_action(0x0004), PowerAction::None); // PBT_APMSUSPEND
+        assert_eq!(power_broadcast_action(0x8013), PowerAction::None); // PBT_POWERSETTINGCHANGE
+    }
+
+    #[test]
+    fn notification_gating_distinguishes_hidden_and_shell_explorer_taskbars() {
+        // Explorer absent (rs-shell): WinRust pops and polls.
+        assert!(should_pop_toasts(false, false, false, false));
+        assert!(should_poll_notifs(true, false));
+        // Explorer launched temporarily as helper (hidden tray, non-shell): WinRust still pops.
+        assert!(should_pop_toasts(true, false, false, false));
+        // Explorer visible OR acting as Windows shell (even with hidden tray): avoid duplicate banners.
+        assert!(!should_pop_toasts(true, true, false, false));
+        assert!(!should_pop_toasts(true, true, true, false));
+        assert!(!should_pop_toasts(true, false, true, false));
+        assert!(!should_poll_notifs(false, false));
+        assert!(should_poll_notifs(false, true)); // Oxid bell still counts
+        // Opt::NoToasts suppresses pops regardless of Explorer state.
+        assert!(!should_pop_toasts(false, false, false, true));
+        assert!(!should_pop_toasts(true, false, false, true));
     }
 }

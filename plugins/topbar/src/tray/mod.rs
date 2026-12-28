@@ -1,10 +1,15 @@
 //! topbar: tray (split out of main.rs; shares its items through `super::*`).
 use super::*;
 
+pub(crate) mod appbar;
+mod delivery;
 pub(super) mod hover;
 mod msg;
 mod proc;
 mod order;
+mod reserve;
+#[cfg(test)]
+mod appbar_tests;
 #[cfg(test)]
 mod tray_tests;
 
@@ -40,6 +45,11 @@ pub(crate) fn rect_changed(prev: Option<[i32; 4]>, cur: [i32; 4]) -> bool {
     prev != Some(cur)
 }
 
+/// Inbound messages allowed through UIPI on our elevated `Shell_TrayWnd` host (includes `NOTIFY_STATE = 0x4EF` for `SHQueryUserNotificationState`).
+pub(super) fn host_allowed_msgs(sh_msg: u32) -> [u32; 10] {
+    [WM_COPYDATA, SET_OVERLAY, progress::SET_VALUE, progress::SET_STATE, THUMBBAR_ADD, THUMBBAR_UPDATE, THUMBBAR_SET_IMAGELIST, DESKTOP_SWIPE, sh_msg, proc::NOTIFY_STATE]
+}
+
 /// Our own Shell_TrayWnd (hidden, topmost, so apps find it before explorer's): apps register their tray icons here.
 pub(super) unsafe fn create_host() {
     let (hi, tc) = (GetModuleHandleW(null()), wide("Shell_TrayWnd"));
@@ -49,9 +59,12 @@ pub(super) unsafe fn create_host() {
     HOST_RECT.set(None);
     NOTIFY_RECT.set(None);
     HOST_HWND.store(host as isize, Relaxed);
-    // The bar may run elevated while apps and explorer do not; UIPI would drop their messages to us (icon data).
-    for m in [WM_COPYDATA, SET_OVERLAY, progress::SET_VALUE, progress::SET_STATE, THUMBBAR_ADD, THUMBBAR_UPDATE, THUMBBAR_SET_IMAGELIST, DESKTOP_SWIPE, SH_MSG.get()] {
-        ChangeWindowMessageFilterEx(host, m, MSGFLT_ALLOW, null_mut());
+    if !host.is_null() {
+        reserve::start_if_requested();
+    }
+    // The bar may run elevated while apps and explorer do not; UIPI would drop their messages (icon data and QUNS 0x4EF).
+    for m in host_allowed_msgs(SH_MSG.get()) {
+        if m != 0 { ChangeWindowMessageFilterEx(host, m, MSGFLT_ALLOW, null_mut()); }
     }
     // ITaskbarList::HrInit reads the task band from this property of the first Shell_TrayWnd, which is ours: without it
     // HrInit failed (E_NOTIMPL) for every app while the bar ran. DeleteTab / AddTab then come here (tray_proc).
@@ -100,6 +113,7 @@ pub(super) unsafe fn explorer_gone(bar: HWND) {
     NOTIFY.set(null_mut());
     HOST_RECT.set(None);
     NOTIFY_RECT.set(None);
+    appbar::clear();
     if !winrust_common::settings::explorer_comes() {
         create_host();
         announce();
@@ -141,6 +155,7 @@ pub(super) unsafe fn release_host(bar: HWND) {
     NOTIFY.set(null_mut());
     HOST_RECT.set(None);
     NOTIFY_RECT.set(None);
+    appbar::clear();
 }
 
 /// Restores our Shell_TrayWnd host after a failed or timed-out Explorer handoff.

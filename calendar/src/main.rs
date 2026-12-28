@@ -242,3 +242,11 @@ mod tests {
     }
 }
 mod private_settings;
+
+#[test]
+fn calendar_only_reloads_when_idle_in_tray() {
+    assert!(idle_for_reload(false, false, false, false, false));
+    for i in 0..5 {
+        assert!(!idle_for_reload(i==0, i==1, i==2, i==3, i==4));
+    }
+}

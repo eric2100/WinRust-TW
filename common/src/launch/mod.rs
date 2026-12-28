@@ -19,6 +19,7 @@ mod job;
 mod lnk;
 mod paths;
 mod session;
+mod url;
 
 pub use as_user::{as_user, user_profile};
 pub use env::{system_modules, trust_env};
@@ -26,6 +27,7 @@ pub use job::leave_job;
 pub use lnk::shortcut_arguments;
 pub use paths::{desktop_dir, downloads_dir, file_command_lines, is_program, program_data_dir, program_files_dir, program_files_x86_dir, quoted_arg, system32_dir, system_program, syswow64_dir, windows_dir};
 pub use session::has_session_user_token;
+pub use url::{is_safe_http_url, url};
 
 use paths::{args_cmdline, cpl_target, exe_target, explorer_select_arg, ext_of, line_params, script_line, shortcut_line};
 use session::as_session_user;
@@ -142,6 +144,12 @@ impl CommandDirExt for std::process::Command {
 /// Wallpaper Engine resolve `bin/...` relative to it and misreport "missing file" otherwise. Console programs (cmd.exe,
 /// PowerShell) keep the user home folder instead, as the elevated path started them before.
 fn exe_dir(exe: &Path) -> Option<std::path::PathBuf> {
+    // A resolved Windows script host must still find relative script arguments outside System32.
+    if exe.file_name().is_some_and(|n| n.eq_ignore_ascii_case("wscript.exe") || n.eq_ignore_ascii_case("mshta.exe"))
+        && exe.parent().is_some_and(|p| p.to_string_lossy().replace('/', "\\").eq_ignore_ascii_case(&system32_dir()))
+    {
+        return None;
+    }
     if console_exe(exe) { return None; }
     exe.parent().filter(|p| !p.as_os_str().is_empty()).map(Path::to_path_buf)
 }
@@ -197,15 +205,17 @@ pub fn open_files_with(exe: &str, args: &str, files: &[String]) -> bool {
 /// callers that ran `FreeConsole()` do not fail `Command::spawn` with `ERROR_INVALID_HANDLE`.
 fn runas_basic(arg: &str, dir: Option<&Path>) -> bool {
     use std::{os::windows::process::CommandExt, process::Stdio};
-    Command::new(system_program("runas"))
-        .args(["/trustlevel:0x20000", arg])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .creation_flags(NO_WINDOW)
-        .current_dir_opt(dir)
-        .spawn()
-        .is_ok()
+    any_machine(|machine| {
+        let mut c = Command::new(system_program("runas"));
+        c.args(machine).args(["/trustlevel:0x20000", arg]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        c.creation_flags(NO_WINDOW).current_dir_opt(dir).status().ok()?.code()
+    })
+}
+
+/// Some builds of runas start nothing (error 87) unless told the program's architecture (#3360). Naming the wrong one fails
+/// too, and older builds may not know the option, so it is only tried after a failure: exit code 1, nothing was started.
+fn any_machine(mut runas: impl FnMut(Option<&str>) -> Option<i32>) -> bool {
+    [None, Some("/machine:arm64"), Some("/machine:amd64"), Some("/machine:x86")].into_iter().any(|m| runas(m).is_some_and(|code| code != 1))
 }
 
 fn start_line(line: &str, exe: &str, params: &str, start_in: Option<&Path>) -> bool {
@@ -263,21 +273,13 @@ pub fn executable_cmdline(exe: &Path, args: &str) -> bool {
 
 /// This process really has admin rights: the Administrators group is on. The "basic user" token says it is elevated too
 /// (High integrity), but there the group is deny-only.
-fn elevated() -> bool {
+pub(crate) fn elevated() -> bool {
     unsafe { windows_sys::Win32::UI::Shell::IsUserAnAdmin() != 0 }
 }
 
 /// The shell's own "open" association: the last resort, and the normal way for `.msc` / `.bat`.
 fn shell_execute(target: &str) -> bool {
     shell_execute_args(target, "")
-}
-
-/// Open a URL with the shell's default handler, without cmd.exe parsing it.
-/// Only `http`/`https` and `mailto` targets are accepted.
-pub fn url(target: &str) -> bool {
-    let t = target.trim();
-    let ok = ["https://", "http://", "mailto:"].iter().any(|p| t.len() > p.len() && t.get(..p.len()).is_some_and(|s| s.eq_ignore_ascii_case(p)));
-    ok && shell_execute(t)
 }
 
 /// `ShellExecuteW("open", file, args)`: true when the shell started it.
@@ -292,17 +294,39 @@ fn shell_execute_args(file: &str, args: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        ProgramAction, console_exe, exe_dir, file_command_lines, is_program, plan_program, subsystem_at,
+        ProgramAction, any_machine, console_exe, exe_dir, file_command_lines, is_program, plan_program, subsystem_at,
         paths::{args_cmdline, cpl_target, exe_target, explorer_select_arg, line_params, script_line, shortcut_line, system32_dir, system_program_with, windows_dir},
         system_program, url,
     };
     use std::path::Path;
 
     #[test]
+    fn runas_is_told_the_architecture_only_after_it_failed() {
+        let tried = |works: &[Option<&str>]| {
+            let mut seen = vec![];
+            let started = any_machine(|m| {
+                seen.push(m.map(str::to_string));
+                Some(i32::from(!works.contains(&m)))
+            });
+            (started, seen.len(), seen.pop().flatten())
+        };
+        assert_eq!(tried(&[None, Some("/machine:amd64")]), (true, 1, None), "started once, also a 32-bit program");
+        assert_eq!(tried(&[Some("/machine:amd64")]), (true, 3, Some("/machine:amd64".into())));
+        assert_eq!(tried(&[Some("/machine:x86")]), (true, 4, Some("/machine:x86".into())));
+        assert_eq!(tried(&[]), (false, 4, Some("/machine:x86".into())), "a missing program");
+        assert!(!any_machine(|_| None), "runas itself did not start");
+    }
+
+    #[test]
     fn console_programs_keep_the_home_folder() {
         let cmd = system_program("cmd.exe");
         assert!(console_exe(Path::new(&cmd)), "{cmd} is a console program");
         assert_eq!(exe_dir(Path::new(&cmd)), None, "cmd.exe must not start in System32");
+        for host in ["wscript.exe", "mshta.exe"] {
+            assert_eq!(exe_dir(Path::new(&system_program(host))), None);
+            assert_eq!(exe_dir(Path::new(&system_program(host).replace('\\', "/"))), None);
+            assert_eq!(exe_dir(Path::new(&format!(r"C:\Tools\{host}"))), Some(r"C:\Tools".into()));
+        }
         let explorer = system_program("explorer.exe");
         assert!(!console_exe(Path::new(&explorer)), "{explorer} is a windowed program");
         assert!(exe_dir(Path::new(&explorer)).is_some());

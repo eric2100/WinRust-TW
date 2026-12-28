@@ -3,7 +3,7 @@
 
 use super::load::load_rows;
 use super::poll::{ScanGuard, View, network_due, network_path, snapshot};
-use super::reader::{Answer, above, front};
+use super::reader::{Answer, front};
 use super::rows::{rows_changed_from, rows_sorted, rows_sorted_complete};
 use super::select::{selected, selection_indices};
 use super::pictures;
@@ -88,12 +88,13 @@ pub(crate) unsafe fn refresh_if_changed(h: HWND) { unsafe {
         if showing_drives() { InvalidateRect(list, ptr::null(), 0); } // This PC draws free space from the drive table: no reload, the selection stays
         if showing_drives() || dir.parent().is_none() { details::refresh(); }
     }
-    if ui::searching() || this_pc(&dir) || sh::is_portable(&dir) || unc_server(&dir).is_some() { return; }
+    if ui::searching() || no_folder(&dir) || sh::is_portable(&dir) || unc_server(&dir).is_some() { return; }
     let Some(network) = network_path(&dir, ui::known_local_drive) else { return; };
     let now = Instant::now();
     if network && !network_due(LAST_NETWORK_SCAN.get(), now) { return; }
     let zip = in_zip();
     if !network && zip { return; }
+    if !network && IsIconic(h) == 0 { super::size_watch::refresh(h, &dir); }
     let Some(guard) = ScanGuard::claim(if network { &NETWORK_BUSY } else { &LOCAL_BUSY }) else { return; };
     if network {
         LAST_NETWORK_SCAN.set(Some(now));
@@ -143,15 +144,19 @@ fn sorted_by() -> (usize, bool) { (SORT_COL.load(Relaxed), SORT_ASC.load(Relaxed
 fn update(st: &mut State, fresh: &[Row]) -> Vec<usize> {
     let fresh: std::collections::HashMap<&str, &Row> = fresh.iter().filter(|r| !r.dir).map(|r| (r.name.as_str(), r)).collect();
     let mut free = Vec::new();
+    let mut dirty_paths = Vec::new();
+    let dir = st.dir.clone();
     let mut take = |r: &mut Row| {
         let Some(f) = fresh.get(r.name.as_str()).filter(|f| !r.hdr && !r.dir && (f.size, f.time) != (r.size, r.time)) else { return false };
         (r.size, r.time, r.display_date) = (f.size, f.time, f.display_date);
         if r.thumb >= 0 { free.push(r.thumb); }
         r.thumb = -2; // another picture
+        dirty_paths.push(crate::exact::row_path(&dir, &r.name));
         true
     };
     st.hidden.iter_mut().flatten().for_each(|r| _ = take(r));
     let rows = st.rows.iter_mut().enumerate().filter_map(|(i, r)| take(r).then_some(i)).collect();
+    pictures::forget_paths(&dirty_paths);
     pictures::release(free);
     rows
 }
@@ -170,7 +175,7 @@ unsafe fn take_in_place(h: HWND, fresh: &[Row]) { unsafe {
 }}
 
 /// Not the moment to change the rows: under a drag, an open menu or a name box.
-unsafe fn in_use(list: HWND) -> bool { unsafe {
+pub(crate) unsafe fn in_use(list: HWND) -> bool { unsafe {
     !windows_sys::Win32::UI::Input::KeyboardAndMouse::GetCapture().is_null()
         || IsWindowVisible(FindWindowW(w("#32768").as_ptr(), ptr::null())) != 0
         || put(list, LVM_GETEDITCONTROL, 0, 0) != 0
@@ -206,26 +211,24 @@ pub(super) unsafe fn changed(h: HWND, mut c: Changed) { unsafe {
     }
     // Only enumerate selected items when we actually need to replace the rows.
     let paths = selected().2;
-    let focused = ST.with_borrow(|st| {
-        let i = put(st.list, LVM_GETNEXTITEM, usize::MAX, LVNI_FOCUSED as isize);
-        usize::try_from(i).ok().and_then(|i| st.rows.get(i)).filter(|r| !r.hdr).map(|r| r.name.clone())
-    });
+    let range = ST.with_borrow(super::rows::RangeAnchor::capture);
     let seen = if c.network { SEEN_CHANGE.get() } else { c.now };
     load_rows(h, c.view.dir, seen, c.rows, c.network);
     let (list, again) = ST.with_borrow(|st| (st.list, selection_indices(&st.dir, &st.rows, &paths)));
+    let first = again.first().copied();
     for i in again {
         let mut item: LVITEMW = std::mem::zeroed();
         (item.stateMask, item.state) = (LVIS_SELECTED, LVIS_SELECTED);
         put(list, LVM_SETITEMSTATE, i, &item as *const _ as isize);
     }
     // the arrow keys and Shift+click go on from where they were, not from the top
-    let at = focused.and_then(|name| ST.with_borrow(|st| st.rows.iter().position(|r| !r.hdr && r.name == name)));
+    let (at, mark) = ST.with_borrow(|st| range.indices(&st.rows));
     if let Some(i) = at {
         let mut item: LVITEMW = std::mem::zeroed();
         (item.stateMask, item.state) = (LVIS_FOCUSED, LVIS_FOCUSED);
         put(list, LVM_SETITEMSTATE, i, &item as *const _ as isize);
-        put(list, LVM_SETSELECTIONMARK, 0, i as isize);
     }
+    put(list, LVM_SETSELECTIONMARK, 0, mark.or(first).map_or(-1, |i| i as isize));
 }}
 
 #[cfg(test)]

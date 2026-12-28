@@ -48,7 +48,7 @@ fn spawn_once(sc: &Script, kind: char, block: usize, job: impl FnOnce() + Send +
     running.push(key.clone());
     drop(running);
     let done = Running(key);
-    std::thread::spawn(move || {
+    crate::reload::worker(move || {
         let _done = done;
         job();
     });
@@ -69,7 +69,7 @@ fn scripts() -> Scripts {
 /// Runs a block on a worker thread. Errors go to the mod's log (Script::call), not to a message box: a timer that
 /// fails every minute must not bury the screen.
 fn fire(sc: Arc<Script>, f: rhai::FnPtr, args: impl rhai::FuncArgs + Send + 'static) {
-    std::thread::spawn(move || {
+    crate::reload::worker(move || {
         let _ = sc.call(&f, args);
     });
 }

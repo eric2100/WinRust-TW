@@ -11,9 +11,13 @@ use windows::{
         Enumeration::DeviceInformation,
         Radios::{Radio, RadioKind, RadioState},
     },
-    core::HSTRING,
+    Foundation::IPropertyValue,
+    core::{HSTRING, Interface},
 };
-use winrust_common::radios::switch;
+use winrust_common::{
+    bt::{active_audio_endpoints, bt_dev_connected, format_mac},
+    radios::switch,
+};
 
 mod device;
 pub use device::{connect, disconnect, pair, unpair};
@@ -22,6 +26,8 @@ pub use device::{connect, disconnect, pair, unpair};
 pub struct Dev {
     pub id: String,
     pub name: String,
+    pub mac: String,
+    pub container_id: Option<u128>,
     pub connected: bool,
 }
 
@@ -74,15 +80,36 @@ pub fn refresh(done: impl FnOnce() + Send + 'static) {
     });
 }
 
+fn read_container_id(dev: &DeviceInformation) -> Option<u128> {
+    let val = dev.Properties().ok()?.Lookup(&HSTRING::from("System.Devices.ContainerId")).ok()?;
+    let guid = val.cast::<IPropertyValue>().ok()?.GetGuid().ok()?;
+    let raw = guid.to_u128();
+    (raw != 0).then_some(raw)
+}
+
 fn list(paired: bool) -> Vec<Dev> {
     let Ok(sel) = BluetoothDevice::GetDeviceSelectorFromPairingState(paired) else { return vec![] };
     let Ok(all) = DeviceInformation::FindAllAsyncAqsFilter(&sel).and_then(|a| a.join()) else { return vec![] };
+    let active_audio = if paired { active_audio_endpoints() } else { vec![] };
     let mut out: Vec<Dev> = all
         .into_iter()
         .filter_map(|d| {
             let (id, name) = (d.Id().ok()?.to_string(), d.Name().ok()?.to_string());
-            let connected = paired && BluetoothDevice::FromIdAsync(&HSTRING::from(&id)).and_then(|a| a.join()).and_then(|b| b.ConnectionStatus()).is_ok_and(|c| c.0 == 1);
-            (!name.trim().is_empty()).then_some(Dev { id, name, connected })
+            if name.trim().is_empty() {
+                return None;
+            }
+            let (driver_connected, mac, container_id) = if paired {
+                let bt = BluetoothDevice::FromIdAsync(&HSTRING::from(&id)).and_then(|a| a.join()).ok();
+                let conn = bt.as_ref().and_then(|b| b.ConnectionStatus().ok()).is_some_and(|c| c.0 == 1);
+                let mac = bt.as_ref().and_then(|b| b.BluetoothAddress().ok()).map(format_mac).unwrap_or_default();
+                let cid = read_container_id(&d)
+                    .or_else(|| bt.as_ref()?.DeviceInformation().ok().and_then(|di| read_container_id(&di)));
+                (conn, mac, cid)
+            } else {
+                (false, String::new(), None)
+            };
+            let connected = paired && bt_dev_connected(driver_connected, &mac, &name, container_id, &active_audio);
+            Some(Dev { id, name, mac, container_id, connected })
         })
         .collect();
     out.sort_by(|a, b| b.connected.cmp(&a.connected).then(a.name.to_lowercase().cmp(&b.name.to_lowercase())));
@@ -92,7 +119,7 @@ fn list(paired: bool) -> Vec<Dev> {
 /// Windows answers `Ok(DeniedByUser)` and leaves the radio alone when its "let apps control device radios" privacy setting is
 /// off; the switch then has to say so, or the row just stays where it was with nothing explaining it (#933).
 pub(crate) fn denied_note() -> String {
-    t!("Windows не разрешает приложениям управлять радио: Параметры → Конфиденциальность → Радиомодули", "Windows does not let apps control radios: Settings → Privacy → Radios", ar: "لا يسمح Windows للتطبيقات بالتحكم في أجهزة الراديو: الإعدادات → الخصوصية → أجهزة الراديو", ja: "Windows がアプリによる無線の操作を許可していません: 設定 → プライバシー → 無線", pt: "O Windows não permite que aplicativos controlem os rádios: Configurações → Privacidade → Rádios", zh: "Windows 不允许应用控制无线电：设置 → 隐私 → 无线电收发器", es: "Windows no permite que las aplicaciones controlen las radios: Configuración → Privacidad → Radios", de: "Windows lässt Apps die Funkgeräte nicht steuern: Einstellungen → Datenschutz → Funkgeräte", fr: "Windows n’autorise pas les applications à contrôler les radios : Paramètres → Confidentialité → Radios", tr: "Windows uygulamaların telsizleri denetlemesine izin vermiyor: Ayarlar → Gizlilik → Telsizler", tw: "Windows 不允許應用程式控制無線電：設定 → 隱私權 → 無線電", uk: "Windows не дозволяє програмам керувати радіомодулями: Параметри → Конфіденційність → Радіомодулі").into()
+    t!("Windows не разрешает приложениям управлять радио: Параметры → Конфиденциальность → Радиомодули", "Windows does not let apps control radios: Settings → Privacy → Radios", ar: "لا يسمح Windows للتطبيقات بالتحكم في أجهزة الراديو: الإعدادات → الخصوصية → أجهزة الراديو", ja: "Windows がアプリによる無線の操作を許可していません: 設定 → プライバシー → 無線", pt: "O Windows não permite que aplicativos controlem os rádios: Configurações → Privacidade → Rádios", zh: "Windows 不允许应用控制无线电：设置 → 隐私 → 无线电收发器", es: "Windows no permite que las aplicaciones controlen las radios: Configuración → Privacidad → Radios", de: "Windows lässt Apps die Funkgeräte nicht steuern: Einstellungen → Datenschutz → Funkgeräte", fr: "Windows n’autorise pas les applications à contrôler les radios : Paramètres → Confidentialité → Radios", tr: "Windows uygulamaların telsizleri denetlemesine izin vermiyor: Ayarlar → Gizlilik → Telsizler", tw: "Windows 不允許應用程式控制無線電：設定 → 隱私權 → 無線電", uk: "Windows не дозволяє програмам керувати радіомодулями: Параметри → Конфіденційність → Радіомодулі", pl: "Windows nie pozwala aplikacjom sterować modułami radiowymi: Ustawienia → Prywatność → Radia").into()
 }
 
 /// Switches every radio of that kind (`None`: all radios, which is airplane mode) and re-reads the state.

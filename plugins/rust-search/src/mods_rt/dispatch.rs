@@ -59,7 +59,7 @@ pub fn search_rows(q: &str, all: &Scripts) -> Vec<String> {
                     } else {
                         act
                     };
-                    let sub = if sub.is_empty() { tf!("Мод {}", "Mod {}", ar: "الإضافة {}", ja: "MOD {}", pt: "Mod {}", zh: "模组 {}", es: "Mod {}", tw: "模組 {}", uk: "Мод {}", sc.name) } else { sub };
+                    let sub = if sub.is_empty() { tf!("Мод {}", "Mod {}", ar: "الإضافة {}", ja: "MOD {}", pt: "Mod {}", zh: "模组 {}", es: "Mod {}", tw: "模組 {}", uk: "Мод {}", de: "Mod {}", pl: "Mod {}", sc.name) } else { sub };
                     v.push(quick::row(&title, &sub, "\u{EA86}", &act));
                 }
             }
@@ -124,7 +124,7 @@ pub(super) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
 pub fn expand(i: usize) {
     let Some((trigger, si, bi)) = EXPAND.lock().unwrap().get(i).cloned() else { return };
     let Some(sc) = scripts().get(si).cloned().flatten() else { return };
-    std::thread::spawn(move || {
+    crate::reload::worker(move || {
         let Some(f) = sc.expand.get(bi).map(|x| x.1.clone()) else { return };
         if let Ok(v) = sc.call(&f, ()) {
             let text = if v.is_unit() { String::new() } else { v.to_string() };

@@ -40,6 +40,8 @@ pub use system::{energy_saver, set_energy_saver, sticky_keys, filter_keys, set_k
 pub use night_light::{NIGHT_STEPS, night_strengths, night_kelvin, set_night_kelvin, night_light, set_night_light};
 pub use media::{Media, wall_ms, MEDIA, media, seek};
 pub(crate) use media::{preferred_session, read_media, media_matches_app};
+mod source;
+pub(crate) use source::open_source;
 pub(crate) use hdr::{hdr_key, hdr_notice};
 pub use vpn::{vpn_app, vpn_left_open, quit_vpn, vpn, has_vpn, vpn_connecting, toggle_vpn};
 #[cfg(test)]
@@ -77,6 +79,20 @@ mod tests {
         assert_eq!(choose(Some(1), Some(2), [1, 2], |_| false), Some(2));
         assert_eq!(choose(Some(1), Some(2), [1], |_| false), Some(1));
         assert_eq!(choose(None, None, [2], |_| true), Some(2));
+    }
+
+    #[test]
+    fn finished_and_closed_media_sessions_are_not_live() {
+        use super::media::{ended, live_status};
+        use windows::Media::Control::GlobalSystemMediaTransportControlsSessionPlaybackStatus as S;
+        assert!(!live_status(Some(S::Closed)) && !live_status(Some(S::Stopped)));
+        assert!(live_status(Some(S::Paused)) && live_status(Some(S::Playing)) && live_status(Some(S::Changing)) && live_status(None));
+        // a video that ended in a chat stays paused at the last millisecond: do not show it as a playable track
+        assert!(ended(false, 60_000, 60_000));
+        assert!(ended(false, 59_600, 60_000));
+        assert!(!ended(false, 12_000, 60_000));
+        assert!(!ended(true, 60_000, 60_000), "a playing track is never finished");
+        assert!(!ended(false, 0, 0), "an unknown length is not evidence of an end");
     }
 
     #[test]

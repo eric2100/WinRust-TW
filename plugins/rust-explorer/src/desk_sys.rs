@@ -37,10 +37,10 @@ pub(crate) fn system_icons_shown() -> bool { SYSTEM_ICONS.iter().all(|clsid| !de
 /// value too, showing clears it (#1073).
 pub(crate) fn flip_bin() {
     if bin_shown() {
-        desktop::toggle_bin_hidden();
+        let _ = fs::write(bin_hidden_marker(), b"");
         deskicons::set_shown(deskicons::RECYCLE_BIN, false);
     } else {
-        if bin_hidden() { desktop::toggle_bin_hidden(); }
+        let _ = fs::remove_file(bin_hidden_marker());
         deskicons::set_shown(deskicons::RECYCLE_BIN, true);
     }
 }
@@ -76,8 +76,8 @@ pub(crate) fn special_desktop_rows() -> Vec<Row> {
 /// Display text of a namespace row (`None`: the caller's own rules apply, e.g. the file name of the home folder).
 pub(crate) fn display_name(name: &str) -> Option<String> {
     if is_this_pc_address(name) { return Some(pc_label().into()); }
-    if name == CONTROL_PANEL { return Some(t!("Панель управления", "Control Panel", ja: "コントロール パネル", pt: "Painel de Controle", zh: "控制面板", es: "Panel de control", de: "Systemsteuerung", fr: "Panneau de configuration", tr: "Denetim Masası", tw: "控制台", ko: "제어판", uk: "Панель керування").into()); }
-    if name == NETWORK { return Some(t!("Сеть", "Network", ja: "ネットワーク", pt: "Rede", zh: "网络", es: "Red", de: "Netzwerk", fr: "Réseau", tr: "Ağ", tw: "網路", ko: "네트워크", uk: "Мережа").into()); }
+    if name == CONTROL_PANEL { return Some(t!("Панель управления", "Control Panel", ja: "コントロール パネル", pt: "Painel de Controle", zh: "控制面板", es: "Panel de control", de: "Systemsteuerung", fr: "Panneau de configuration", tr: "Denetim Masası", tw: "控制台", ko: "제어판", uk: "Панель керування", pl: "Panel sterowania").into()); }
+    if name == NETWORK { return Some(t!("Сеть", "Network", ja: "ネットワーク", pt: "Rede", zh: "网络", es: "Red", de: "Netzwerk", fr: "Réseau", tr: "Ağ", tw: "網路", ko: "네트워크", uk: "Мережа", pl: "Sieć").into()); }
     None
 }
 

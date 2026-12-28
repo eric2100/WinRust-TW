@@ -1,6 +1,8 @@
 //! rust-explorer: reading a folder into rows, sorting and grouping them.
 //! (split out of main.rs; shares its items through `super::*`).
+#[cfg(test)]
 pub(super) use icon_groups::fill_icon_groups;
+pub(super) use icon_groups::fill_icon_groups_at;
 #[cfg(test)]
 pub(super) use rows::rows_of;
 
@@ -15,6 +17,7 @@ mod reader;
 mod refresh;
 mod rows;
 mod select;
+pub(crate) mod size_watch;
 
 use super::*;
 pub(super) use group::{
@@ -24,9 +27,10 @@ pub(super) use group::{
 #[cfg(test)]
 pub(super) use group::{bucket_of_day, BCTX, BucketCtx};
 pub(super) use icon_groups::{icon_group_label, sync_group_state};
+pub(crate) use icon_groups::has_visible_group_outside;
 pub(super) use load::{load, relist};
 pub(super) use reader::{Answer, answered, go, go_tab, front, go_then, loading, on_worker, start, reload, reload_kept, reload_then, reopen};
-pub(super) use refresh::refresh_if_changed;
+pub(super) use refresh::{in_use, refresh_if_changed};
 pub(super) use rows::{
     calc_dir_folder_sizes, changed_at, date_text, desk_rows_changed, folder_names_for,
     maybe_auto_calc_folder_sizes, resort_by_size, size_text, sort_column,
@@ -66,7 +70,7 @@ pub(super) fn desk_sort_col(id: i32) -> Option<usize> {
 
 /// Folders first (unless "Folders first" is off in the folder's menu, #162); inside each group by the column (0 name, 1 modified, 2 type, 3 size), ties by name.
 /// With `by` the rows are then ordered by date bucket or by type, so each heading is followed by its files.
-pub(super) fn sort_rows(rows: &mut [Row], col: usize, asc: bool, by: Option<Group>) {
+pub(crate) fn sort_rows(rows: &mut [Row], col: usize, asc: bool, by: Option<Group>) {
     fn key(r: &Row) -> &str { r.name.rsplit('\\').next().unwrap_or("") }
     let mixed = !desk() && (mixed_marker().exists() || (col == 3 && winrust_common::reg::get_dword(r"HKCU\Software\WinRust\Enhancements", "MixedBySize").unwrap_or(0) != 0));
     // by name first: each later sort keeps the order of the rows that are equal for it

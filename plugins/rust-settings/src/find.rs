@@ -3,11 +3,12 @@
 //! from the system. The programs on the Apps page have that page's own field; the rows of the Security sub-pages are read only there, so the search knows those by their titles.
 
 use super::*;
+use windows_sys::Win32::Globalization::{NormalizationD, NormalizeString};
 
 /// What a row is called; None for the pictures (they are found by the header above them).
 pub(super) fn label(row: &Row) -> Option<&str> {
     match row {
-        Row::Toggle { label, .. } | Row::Info(label, _) | Row::Progress(label, _) | Row::Cycle(label, ..) | Row::Slider(label, _) | Row::Item(label, ..) | Row::Switch(label, ..) | Row::State(label, ..) | Row::Header(label) => Some(label),
+        Row::Toggle { label, .. } | Row::Info(label, _) | Row::Progress(label, _) | Row::Cycle(label, ..) | Row::Slider(label, ..) | Row::Item(label, ..) | Row::Switch(label, ..) | Row::State(label, ..) | Row::Header(label) => Some(label),
         Row::Adapter(ad, _) => Some(&ad.name),
         Row::Wifi(n, _) => Some(&n.ssid),
         Row::Menu(e) => Some(&e.name),
@@ -17,9 +18,33 @@ pub(super) fn label(row: &Row) -> Option<&str> {
     }
 }
 
+/// `text` as the search compares it: lower case, and Latin letters without their accents, so "energia" finds "Energía".
+/// Other scripts stay as they are: "й" is a letter of its own, not an accented "и".
+fn fold(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.to_lowercase().chars() {
+        if ('\u{300}'..='\u{36f}').contains(&c) && out.ends_with(|p: char| p.is_ascii_alphabetic()) {
+            continue; // an accent written as a mark of its own
+        }
+        out.push(latin_base(c).unwrap_or(c));
+    }
+    out
+}
+
+/// The Latin letter `c` is an accented form of.
+fn latin_base(c: char) -> Option<char> {
+    if c.is_ascii() {
+        return None;
+    }
+    let (mut from, mut parts) = ([0u16; 2], [0u16; 8]);
+    let from = c.encode_utf16(&mut from);
+    let n = unsafe { NormalizeString(NormalizationD, from.as_ptr(), from.len() as i32, parts.as_mut_ptr(), parts.len() as i32) };
+    (n > 0).then(|| char::from_u32(parts[0] as u32)).flatten().filter(char::is_ascii_alphabetic)
+}
+
 /// How well a row answers the words: 1 all of them are in its label, 2 the section or the page has the others, None not at all.
 fn rank(words: &[&str], label: &str, section: &str, page: &str) -> Option<u8> {
-    let (label, around) = (label.to_lowercase(), format!("{section} {page}").to_lowercase());
+    let (label, around) = (fold(label), fold(&format!("{section} {page}")));
     let own = words.iter().filter(|w| label.contains(**w)).count();
     if own == words.len() {
         return Some(1);
@@ -38,7 +63,7 @@ pub(super) struct Hit {
 
 /// What answers `query`: matching visible pages first, then settings, the closest ones on top.
 pub(super) fn hits_with(pages: &[Page], query: &str, visible: impl Fn(usize) -> bool) -> Vec<Hit> {
-    let query = query.trim().to_lowercase();
+    let query = fold(query.trim());
     let words: Vec<&str> = query.split_whitespace().collect();
     let mut hits: Vec<(u8, Hit)> = vec![];
     for (page, pg) in pages.iter().enumerate().filter(|(i, _)| !words.is_empty() && visible(*i)) {
@@ -211,10 +236,28 @@ mod tests {
     }
 
     #[test]
+    fn accents_do_not_hide_a_setting() {
+        assert_eq!(fold("Energía Y ALMACENAMIENTO, tamaño"), "energia y almacenamiento, tamano");
+        assert_eq!(fold("Çözünürlük İ"), "cozunurluk i");
+        assert_eq!((fold("Йод"), fold("ガ"), fold("e\u{301}")), ("йод".to_string(), "ガ".to_string(), "e".to_string()));
+        assert_eq!(rank(&[&fold("energia")], "Plan de energía", "", ""), Some(1));
+        assert_eq!(rank(&[&fold("energía")], "Plan de energia", "", ""), Some(1));
+    }
+
+    #[test]
     fn equal_labels_are_told_apart_by_their_section() {
         let rows = &pages()[1].rows;
         assert_eq!((place(rows, "Output", "Volume"), place(rows, "Input", "Volume")), (Some(1), Some(3)));
         assert_eq!(place(rows, "Renamed", "Volume"), Some(1));
         assert_eq!((place(rows, "", "Input"), place(rows, "Input", "Gone"), place(rows, "", "")), (Some(2), None, None));
+    }
+
+    #[test]
+    fn wallpaper_fit_row_is_searchable_on_wallpapers_page() {
+        let wall = crate::rows::pages_for(|i| i == WALL_PAGE);
+        let fit_name = label(&backdrop::fit_row()).unwrap().to_string();
+        let hits = hits_with(&wall, &fit_name, |_| true);
+        assert!(hits.iter().any(|h| h.page == WALL_PAGE && h.name == fit_name));
+        assert!(place(&wall[WALL_PAGE].rows, &hits[0].section, &fit_name).is_some());
     }
 }

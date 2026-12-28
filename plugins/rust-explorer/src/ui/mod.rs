@@ -18,7 +18,9 @@ mod columns;
 mod column_drag;
 mod marquee;
 mod range_sel;
+mod empty_click;
 mod list_proc;
+mod tab_bar;
 mod layout;
 mod paint;
 mod status;
@@ -32,9 +34,11 @@ mod nav_bar;
 mod nav_layout;
 mod nav_paint;
 pub(crate) mod nav_icons;
+pub(crate) mod fitted;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use frame::freeze;
 pub use frame::{dark_mode, dark_title, show_painted, restyle, style_browser_list, style_list};
 pub use thumb_rename::{DETAILS_ROW_H, ROW_H, begin_rename, clamp_rename_pos, end_rename, row_height};
 pub(crate) use thumb_rename::*;
@@ -48,8 +52,11 @@ pub(crate) use column_drag::*;
 pub use marquee::{forward_margin_press, over_list_area};
 pub(crate) use marquee::*;
 pub(crate) use range_sel::{finish_pending_shift, trim_pending_shift};
+pub(crate) use empty_click::*;
 pub use list_proc::{row_hot};
 pub(crate) use list_proc::*;
+pub use tab_bar::{over_tab_bar, reveal_active_tab};
+pub(crate) use tab_bar::*;
 pub use layout::{clear_remote_tab_drag, new_menu_anchor, place_edit, remote_tab_drag, tab_at, view_menu_anchor};
 pub(crate) use layout::*;
 pub use paint::{gdiplus_start};
@@ -81,7 +88,7 @@ pub fn off() -> u32 { mix(pal().dim, pal().bg, 0.45) }
 
 pub const CHROME_H: i32 = 88;
 pub const STATUS_H: i32 = 26;
-pub(crate) const LIST_MARGIN: i32 = 32; // before Name and after Size, inside the scrollbar
+pub(crate) const LIST_MARGIN: i32 = 32; // before Name and at the right edge of grouped icon views
 
 pub(crate) const WM_MOUSELEAVE: u32 = 0x02A3; // not exported under the enabled features
 
@@ -96,14 +103,17 @@ pub(crate) const VIEW: i32 = 6;
 pub(crate) const PLUS: i32 = 7;
 pub(crate) const MORE: i32 = 8; // the folder menu
 pub(crate) const NEW: i32 = 9; // the New button with its drop-down
-pub(crate) const SCOPE: i32 = 20; // search scope chip inside the address pill
 pub(crate) const SIDE: i32 = 16; // the details pane on / off
+pub(crate) const TABS_PREV: i32 = 17; // scroll overflowing tabs left
+pub(crate) const TABS_NEXT: i32 = 18; // scroll overflowing tabs right
+pub(crate) const SCOPE: i32 = 20; // search scope chip inside the address pill
 pub(crate) const CMD: i32 = 30; // + 0..7: cut, copy, paste, rename, delete (Windows 11 command buttons), PowerShell, PowerShell as administrator
 pub(crate) const CMD_GLYPHS: [&str; 7] = ["\u{E8C6}", "\u{E8C8}", "\u{E77F}", "\u{E8AC}", "\u{E74D}", "\u{E756}", "\u{E7EF}"];
 pub(crate) const CMD_END: i32 = CMD + CMD_GLYPHS.len() as i32;
-pub(crate) const TAB: i32 = 100; // + index
-pub(crate) const CLOSE: i32 = 200; // + index
-pub(crate) const CRUMB: i32 = 400; // + index: a part of the path in the address pill
+pub(crate) const TAB: i32 = 10_000; // + index
+pub(crate) const CLOSE: i32 = 100_000; // + index
+pub(crate) const CRUMB: i32 = 200_000; // + index: a part of the path in the address pill
+pub(crate) const TAB_ACTIVE: i32 = 300_000; // + index: active-tab easing key in HV
 
 thread_local! {
     pub(crate) static CRUMBS: RefCell<Vec<(RECT, PathBuf)>> = const { RefCell::new(Vec::new()) }; // where each path part was painted
@@ -130,7 +140,7 @@ pub(crate) fn search_scope() -> crate::finding::SearchScope { SEARCH_SCOPE.get()
 pub(crate) fn set_search_scope(s: crate::finding::SearchScope) { SEARCH_SCOPE.set(s); }
 
 pub(crate) unsafe fn scope_chip_metrics(chrome: HWND, dir: &Path) -> Option<(String, i32)> {
-    if !(asking() || searching() && !recent()) { return None; }
+    if !crate::edits::show_search_scope() { return None; }
     let label = crate::finding::scope_chip_label(search_scope(), dir);
     let dc = GetDC(chrome);
     if dc.is_null() { return None; }
@@ -151,7 +161,7 @@ pub(crate) fn crumb_at(x: i32, y: i32) -> Option<usize> { CRUMBS.with_borrow(|c|
 
 /// Path parts with the folder each one opens: C:\Users\me -> [("C:", C:\), ("Users", C:\Users), ("me", C:\Users\me)].
 pub(crate) fn crumbs_of(dir: &Path) -> Vec<(String, PathBuf)> {
-    if this_pc(dir) { return vec![(pc_label().into(), dir.to_path_buf())]; }
+    if no_folder(dir) { return vec![(crate::label(dir), dir.to_path_buf())]; }
     let mut acc = PathBuf::new();
     dir.components().filter_map(|c| {
         acc.push(c.as_os_str());
@@ -168,6 +178,7 @@ pub(crate) struct TabDrag { pub(crate) from: usize, pub(crate) x0: i32, pub(crat
 
 thread_local! {
     pub(crate) static SCALE: Cell<f32> = const { Cell::new(1.0) };
+    pub(crate) static DPI_GEN: Cell<u32> = const { Cell::new(0) }; // bumped whenever the DPI changes: desktop cache invalidation
     pub(crate) static HV: RefCell<HashMap<i32, (f32, u64)>> = RefCell::new(HashMap::new()); // eased hover per element: (0..1, last update)
     pub(crate) static BUSY: Cell<bool> = const { Cell::new(false) }; // something is still easing: paint another frame
     pub(crate) static HOT: Cell<i32> = const { Cell::new(NONE) };
@@ -182,6 +193,21 @@ thread_local! {
 
 }
 
+/// Effective DPI of the monitor containing physical point `(x, y)`; falls back to the process scale.
+pub(crate) fn dpi_at(x: i32, y: i32) -> u32 {
+    unsafe {
+        use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+        let mon = MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST);
+        let (mut dx, mut dy) = (0, 0);
+        if !mon.is_null() && GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy) == 0 && dx != 0 { return dx; }
+    }
+    (SCALE.get() * 96.0).round().max(96.0) as u32
+}
+
+/// Primary monitor's effective DPI (the desktop's own DPI authority on a single-scale display).
+pub(crate) fn dpi_default() -> u32 { dpi_at(0, 0) }
+pub(crate) fn dpi_gen() -> u32 { DPI_GEN.get() }
+
 pub fn init_scale() {
     unsafe {
         let dc = GetDC(ptr::null_mut());
@@ -191,11 +217,15 @@ pub fn init_scale() {
 }
 
 pub fn set_dpi(dpi: u32) {
-    if dpi != 0 { SCALE.set(dpi as f32 / 96.0); NEW_W.set(0); }
+    if dpi != 0 {
+        if (SCALE.get() * 96.0).round() as u32 != dpi { DPI_GEN.set(DPI_GEN.get().wrapping_add(1)); } // only a real change bumps (#3837)
+        SCALE.set(dpi as f32 / 96.0);
+        NEW_W.set(0);
+    }
 }
 
 pub fn sc(v: i32) -> i32 { (v as f32 * SCALE.get()).round() as i32 }
-/// The gap between the navigation pane and the file list (and after the last column), in pixels.
+/// The gap between the navigation pane and the file list, in pixels.
 pub(crate) fn list_margin() -> i32 { sc(LIST_MARGIN) }
 /// The window's DPI scale factor (1.0 at 96 DPI).
 pub(crate) fn scale() -> f32 { SCALE.get() }

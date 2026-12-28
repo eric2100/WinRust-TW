@@ -119,18 +119,27 @@ pub(crate) unsafe fn toggle_bar_reveal(hwnd: HWND) {
     }
 }
 
-// Start or an explicit bar-reveal shortcut overrides fullscreen hiding, even during the settling delay.
+// Start, a menu of this bar or an explicit bar-reveal shortcut overrides fullscreen hiding, even during the settling delay.
 pub(crate) fn hide_for_fullscreen(fullscreen: bool, revealed: bool) -> bool {
     fullscreen && !revealed
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FullscreenBarFix { None, Slide, Hide }
+
+/// Reconciles a bar that stayed visible even though `FULLSCREEN` is already true.
+pub(crate) fn fullscreen_bar_fix(fs: bool, bar_p: f32, sliding: bool, visible: bool) -> FullscreenBarFix {
+    if !fs { return FullscreenBarFix::None; }
+    if bar_p > 0.0 { FullscreenBarFix::Slide } else if !sliding && visible { FullscreenBarFix::Hide } else { FullscreenBarFix::None }
 }
 
 #[cfg(test)]
 #[test]
 fn a_pointer_rounded_to_the_far_edge_is_still_on_the_screen() {
-    assert!(on_primary(1365, 300, 1365, 768)); // 2047 of 2048 pixels seen at 150 %
-    assert!(on_primary(600, 768, 1365, 768));
-    assert!(!on_primary(1366, 300, 1365, 768));
-    assert!(!on_primary(-1, 300, 1365, 768));
+    assert!(on_monitor((1365, 300), [0, 0, 1365, 768], &[])); // 2047 of 2048 pixels seen at 150 %
+    assert!(on_monitor((600, 768), [0, 0, 1365, 768], &[]));
+    assert!(!on_monitor((1366, 300), [0, 0, 1365, 768], &[]));
+    assert!(!on_monitor((-1, 300), [0, 0, 1365, 768], &[]));
 }
 
 /// How long auto-hide leaves a bar on screen once nothing keeps it there, ms (#321).
@@ -142,15 +151,16 @@ pub(crate) unsafe fn fs_update(hwnd: HWND) {
     update_remote_fg(GetForegroundWindow());
     second::update(hwnd);
     let revealed = bar_revealed();
-    let fs = hide_for_fullscreen(fs_settled(fullscreen_now(hwnd)), fly::is_open(fly::Kind::Start) || revealed);
+    let fs = hide_for_fullscreen(fs_settled(fullscreen_now(hwnd)), flyout_holds_bar(fly::open_kind(), fly::open_on(crate::barmon::hmon())) || revealed);
     // a fullscreen game keeps the screen: the pointer at the bottom edge does not bring the bar (games park it at the
     // edges all the time); Win opens Start, which brings the bar with it
     let mut pt = POINT { x: 0, y: 0 };
     GetCursorPos(&mut pt);
     // auto-hide: the bar leaves after HideDelay once nothing keeps it open (pointer, flyout, tray overflow, previews, menus, settings)
     let now = now_ms();
-    let over = primary_over_edge(second::current_edge(), crate::barmon::rect(), bar_h(), dock_gap(), BAR_P.get() > 0.0, (pt.x, pt.y))
-        || shelf::under(pt);
+    let over = crate::barmon::with_others(|others| {
+        primary_over_edge(second::current_edge(), crate::barmon::rect(), others, bar_h(), dock_gap(), crate::edge::edge_px(), BAR_P.get() > 0.0, (pt.x, pt.y))
+    }) || shelf::under(pt);
     if mac_dock() {
         mac::fit_app(GetForegroundWindow()); // a window just maximized gets its app's height without waiting for the 1 s tick
     }
@@ -162,32 +172,29 @@ pub(crate) unsafe fn fs_update(hwnd: HWND) {
         i18n::style::AutoHide::Off => dock_covered(),
     };
     // out of a full-screen app's way at once; auto-hide waits for the pointer and popups to be gone
-    // (1 ms is the settings' "immediately": 0 still means unset, the 2 s default; see the edge watch below)
+    // (1 ms is the settings' "immediately": 0 still means unset, the 2 s default; see edge_watch)
     let imm = opt(Opt::HideDelay) == 1;
     let delay = if imm { 1 } else if mac_cov { 250 } else { hide_delay() };
-    // the 50 Hz look: the macOS dock always, and the bottom bar when set to hide immediately (top and side bars keep the slow tick)
-    if !vert() && !at_top() && (mac_dock() || imm) {
-        let watch = !fs && hides;
-        if watch && !EDGE.get().0 {
-            EDGE_MS.set(EDGE_NEAR_MS);
-            SetTimer(hwnd, 44, EDGE_NEAR_MS, None);
-        } else if !watch && EDGE.get().0 {
-            KillTimer(hwnd, 44);
-        }
-        EDGE.set((watch, delay));
-    } else if EDGE.get().0 {
+    let watch = should_watch_edge(fs, hides);
+    if watch && !EDGE.get().0 {
+        EDGE_MS.set(EDGE_NEAR_MS);
+        SetTimer(hwnd, 44, EDGE_NEAR_MS, None);
+    } else if !watch && EDGE.get().0 {
         KillTimer(hwnd, 44);
-        EDGE.set((false, 0));
     }
+    EDGE.set((watch, delay));
     let desk = !revealed && step_primary_autohide(fs, hides, keep, now, delay);
-    if DESK_HIDE.swap(desk, Relaxed) != desk {
+    let changed = DESK_HIDE.swap(desk, Relaxed) != desk;
+    if changed || should_reveal_autohide(desk, fs, BAR_P.get(), IsWindowVisible(hwnd) != 0, bar_sliding()) {
         bar_anim(hwnd);
     }
     if FULLSCREEN.swap(fs, Relaxed) != fs {
         island::wake(); // hides over a fullscreen app, comes back after it
+        notify_ui::on_fullscreen(fs);
         if fs {
             mac::corner_hide(); // at once: the screen's corner is the film's (its "leave full screen" is often there)
-            fly::close_now();
+            // a menu still open here is on another monitor's bar (flyout_holds_bar): the game does not need that screen
+            if !fly::is_open(fly::Kind::Menu) { fly::close_now(); }
             popups::hide_tip_for_fullscreen(hwnd);
             thumbs::hide_preview();
         } else {
@@ -197,11 +204,19 @@ pub(crate) unsafe fn fs_update(hwnd: HWND) {
             // (the "windows under the taskbar after a fullscreen video" report). One place() now, and the gate
             // is fresh for whatever Explorer answers with.
             reset_drift_gate();
+            hide_taskbar_if_shown();
             place(hwnd);
         }
         bar_anim(hwnd);
-    } else if fs && popups::tip_is_osd() && popups::osd_suppressed() {
-        hide_tip(hwnd);
+    } else if fs {
+        match fullscreen_bar_fix(true, BAR_P.get(), bar_sliding(), IsWindowVisible(hwnd) != 0) {
+            FullscreenBarFix::Slide => bar_anim(hwnd),
+            FullscreenBarFix::Hide => { ShowWindow(hwnd, SW_HIDE); mac::corner_hide(); }
+            FullscreenBarFix::None => {}
+        }
+        if popups::tip_is_osd() && popups::osd_suppressed() {
+            hide_tip(hwnd);
+        }
     }
     // Keep the 250 ms watch on while auto-hide/dock/desktop-hide or a fullscreen window is active,
     // so web fullscreen exit is caught promptly even without ABN_FULLSCREENAPP (#3148).
@@ -246,7 +261,7 @@ pub(crate) unsafe fn keep_in_place(hwnd: HWND) {
         place(hwnd);
         return;
     }
-    if FULLSCREEN.load(Relaxed) || DESK_HIDE.load(Relaxed) || i18n::style::autohide_mode() == i18n::style::AutoHide::Always {
+    if FULLSCREEN.load(Relaxed) || DESK_HIDE.load(Relaxed) {
         return;
     }
     if BAR_P.get() < 1.0 {
@@ -272,5 +287,11 @@ fn bar_reveal_overrides_fullscreen_until_cleared() {
     clear_bar_reveal();
     assert!(!bar_revealed());
     assert!(hide_for_fullscreen(true, bar_revealed()));
+    assert_eq!(fullscreen_bar_fix(false, 1.0, false, true), FullscreenBarFix::None);
+    assert_eq!(fullscreen_bar_fix(true, 0.95, true, true), FullscreenBarFix::Slide);
+    assert_eq!(fullscreen_bar_fix(true, 1.0, false, true), FullscreenBarFix::Slide);
+    assert_eq!(fullscreen_bar_fix(true, 0.0, false, true), FullscreenBarFix::Hide);
+    assert_eq!(fullscreen_bar_fix(true, 0.0, true, true), FullscreenBarFix::None);
+    assert_eq!(fullscreen_bar_fix(true, 0.0, false, false), FullscreenBarFix::None);
 }
 

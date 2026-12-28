@@ -1,5 +1,5 @@
 //! rust-explorer: what is remembered about each folder: its sort order, view and how often it is opened.
-//! %APPDATA%\rust-explorer\folders.txt, one folder per line: `column ascending` (or `-`), view (`-`, `d` or `t<size>`),
+//! %APPDATA%\rust-explorer\folders.txt, one folder per line: `column ascending` (or `-`), view (`-`, `d`, `l` or `t<size>`),
 //! score, day of the last visit and path, tab-separated. The old 4-column format (without the view) is still read.
 //! A cache in memory avoids re-reading the whole file on every navigation; only a changed file stamp reloads it.
 
@@ -22,6 +22,7 @@ impl Folder {
 
 fn parse_view(s: &str) -> Option<(bool, i32)> {
     if s == "d" { return Some((false, 0)); }
+    if s == "l" { return Some((true, viewmode::LIST_SIZE)); }
     let size: i32 = s.strip_prefix('t')?.parse().ok()?;
     THUMB_SIZES.contains(&size).then_some((true, size))
 }
@@ -30,6 +31,7 @@ fn format_view(v: Option<(bool, i32)>) -> String {
     match v {
         None => "-".to_string(),
         Some((false, _)) => "d".to_string(),
+        Some((true, size)) if size == viewmode::LIST_SIZE => "l".to_string(),
         Some((true, size)) => format!("t{size}"),
     }
 }
@@ -39,7 +41,7 @@ fn parse_line(l: &str) -> Option<Folder> {
     let sort = parse_sort(f.next()?);
     let b = f.next()?;
     // The second column is the view in the 5-column format, or the score in the old 4-column one.
-    let (view, score) = if b == "-" || b == "d" || b.starts_with('t') {
+    let (view, score) = if b == "-" || b == "d" || b == "l" || b.starts_with('t') {
         (parse_view(b), f.next()?)
     } else {
         (None, b)
@@ -175,29 +177,24 @@ fn schedule_flush() {
     });
 }
 
+fn entry_index(c: &mut Cache, dir: &Path, day: u32) -> (String, usize) {
+    let key = norm(&dir.to_string_lossy());
+    let i = *c.index.entry(key.clone()).or_insert_with(|| {
+        c.v.push(Folder { sort: None, view: None, score: 0.0, day, path: dir.to_string_lossy().into_owned() });
+        c.v.len() - 1
+    });
+    (key, i)
+}
+
 /// Re-reads the file before each change: other windows write it too.
 fn edit_entry(from: HWND, dir: &Path, today: u32, edit: impl FnOnce(&mut [Folder], usize)) {
     let mut c = synced();
-    let key = norm(&dir.to_string_lossy());
-    let i = match c.index.get(&key) {
-        Some(&i) => i,
-        None => {
-            c.v.push(Folder { sort: None, view: None, score: 0.0, day: today, path: dir.to_string_lossy().into_owned() });
-            let i = c.v.len() - 1;
-            c.index.insert(key.clone(), i);
-            i
-        }
-    };
+    let (key, i) = entry_index(&mut c, dir, today);
     edit(&mut c.v, i);
     (c.v[i].score, c.v[i].day) = (c.v[i].score_on(today) + 1.0, today);
     prune(&mut c.v, &dir.to_string_lossy(), today);
     reindex(&mut c);
-    if write(&c.v).is_ok() {
-        c.stamp = stamp(&file());
-        c.dirty = false;
-    } else {
-        c.dirty = true;
-    }
+    if write(&c.v).is_ok() { c.stamp = stamp(&file()); c.dirty = false; } else { c.dirty = true; }
     drop(c);
     broadcast(from, id(&key));
 }
@@ -228,8 +225,8 @@ pub(super) fn default_view() -> (bool, i32) {
     *DEFAULT.get_or_init(|| (thumbs_marker().exists(), saved_thumb_size()))
 }
 
-/// A details view is saved without a picture size (0): the icons it can be switched to get the usual one.
-fn sized((thumbs, size): (bool, i32), usual: i32) -> (bool, i32) { (thumbs, if size == 0 { usual } else { size }) }
+/// Details saves size 0 (switched-to icons use `usual`); List keeps `(true, LIST_SIZE)`.
+fn sized((thumbs, size): (bool, i32), usual: i32) -> (bool, i32) { (thumbs, if !thumbs && size == 0 { usual } else { size }) }
 
 /// The order and view `dir` is shown in, in one cache lookup.
 /// Sort defaults to the one picked for all folders, else Downloads newest first and the rest by name; view defaults to that of
@@ -267,6 +264,15 @@ pub(super) fn sort_everywhere(from: HWND) {
 
 fn only_sort(v: &mut [Folder], i: usize, sort: (usize, bool)) { v.iter_mut().for_each(|f| f.sort = None); v[i].sort = Some(sort); }
 
+/// Updates the in-memory view cache immediately (without disk I/O or broadcast) so relists such as This PC
+/// or refreshes during debounced Ctrl+wheel zoom observe the newly selected view before disk flush (#3611).
+pub(super) fn remember_view_memory(dir: &Path, view: (bool, i32)) {
+    let mut c = synced();
+    let (_, i) = entry_index(&mut c, dir, today());
+    c.v[i].view = Some(view);
+    c.dirty = true;
+}
+
 /// The user picked the view `(thumbs, logical size)` shown now for `dir`.
 pub(super) fn remember_view(from: HWND, dir: &Path, view: (bool, i32)) { edit_entry(from, dir, today(), |v, i| v[i].view = Some(view)); }
 
@@ -276,19 +282,10 @@ fn only_view(v: &mut [Folder], i: usize, view: (bool, i32)) { v.iter_mut().for_e
 
 /// `dir` was opened: score it in memory and write back after a pause.
 pub(super) fn visited(dir: &Path) {
-    if this_pc(dir) { return; }
+    if no_folder(dir) { return; }
     let mut c = synced();
-    let key = norm(&dir.to_string_lossy());
-    let i = match c.index.get(&key) {
-        Some(&i) => i,
-        None => {
-            c.v.push(Folder { sort: None, view: None, score: 0.0, day: today(), path: dir.to_string_lossy().into_owned() });
-            let i = c.v.len() - 1;
-            c.index.insert(key, i);
-            i
-        }
-    };
     let day = today();
+    let (_, i) = entry_index(&mut c, dir, day);
     (c.v[i].score, c.v[i].day) = (c.v[i].score_on(day) + 1.0, day);
     c.dirty = true;
     drop(c);
@@ -325,13 +322,16 @@ mod tests {
     #[test]
     fn view_field_accepts_details_and_known_sizes_only() {
         assert_eq!(parse_view("d"), Some((false, 0)));
+        assert_eq!(parse_view("l"), Some((true, viewmode::LIST_SIZE)));
         assert_eq!(parse_view("t256"), Some((true, 256)));
         assert_eq!(parse_view("t16"), Some((true, viewmode::SMALL)));
         assert_eq!(parse_view("t999"), None);
         assert_eq!(sized(parse_view("d").unwrap(), 96), (false, 96));
+        assert_eq!(sized(parse_view("l").unwrap(), 96), (true, viewmode::LIST_SIZE));
         assert_eq!(sized((true, 256), 96), (true, 256));
         assert_eq!(parse_view("-"), None);
         assert_eq!(format_view(Some((false, 96))), "d");
+        assert_eq!(format_view(Some((true, viewmode::LIST_SIZE))), "l");
         assert_eq!(format_view(Some((true, 96))), "t96");
     }
 
@@ -391,6 +391,10 @@ mod tests {
         assert_eq!(resolve(&v, &idx, Path::new(r"C:\custom"), (false, 96)).1, (false, 256), "per-folder view overrides global");
         only_view(&mut v, 1, (false, 0));
         assert_eq!(resolve(&v, &idx, Path::new(r"C:\unseen"), (true, 96)).1, (false, 96), "global details keeps usual icon size");
+        only_view(&mut v, 1, (true, viewmode::LIST_SIZE));
+        assert_eq!(resolve(&v, &idx, Path::new(r"C:\unseen"), (false, 96)).1, (true, viewmode::LIST_SIZE), "global list view applies everywhere");
+        assert_eq!(resolve(&v, &idx, Path::new(THIS_PC), (false, 96)).1, (false, 96), "This PC stays details even with global list view");
+        assert_eq!(parse(&format(&v)), v);
     }
 
     #[test]

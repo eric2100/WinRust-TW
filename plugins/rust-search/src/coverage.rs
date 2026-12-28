@@ -60,8 +60,8 @@ fn supported(d: char) -> bool {
     let mut guid = [0u16; 64];
     unsafe {
         GetDriveTypeW(path.as_ptr()) == DRIVE_FIXED
-            && matches!(volume_fs(d), Ok(Some(_)))
             && GetVolumeNameForVolumeMountPointW(path.as_ptr(), guid.as_mut_ptr(), guid.len() as u32) != 0
+            && matches!(volume_fs(d), Ok(Some(_)))
     }
 }
 

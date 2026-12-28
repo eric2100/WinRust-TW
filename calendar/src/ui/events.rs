@@ -1,3 +1,26 @@
+fn idle_for_reload(visible: bool, dialog: bool, checking: bool, snoozed: bool, menu: bool) -> bool {
+    !(visible || dialog || checking || snoozed || menu)
+}
+
+// Reminders can be separate, unowned modal windows. Include those too.
+fn calendar_can_exit(app: &App, h: HWND) -> bool {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
+    unsafe extern "system" fn hidden(h: HWND, _: isize) -> i32 {
+        unsafe { (IsWindowVisible(h) == 0) as i32 }
+    }
+    unsafe {
+        let mut state: GUITHREADINFO = std::mem::zeroed();
+        state.cbSize = std::mem::size_of::<GUITHREADINFO>() as u32;
+        let tid = GetCurrentThreadId();
+        !app.qa && app.cal.prefs.background && idle_for_reload(
+            IsWindowVisible(h) != 0,
+            IsWindowEnabled(h) == 0 || EnumThreadWindows(tid, Some(hidden), 0) == 0,
+            app.checking.is_some(), app.snooze.is_some(),
+            GetGUIThreadInfo(tid, &mut state) == 0 || state.flags != 0 || !state.hwndCapture.is_null(),
+        )
+    }
+}
+
 impl Panel for App {
     fn init(&mut self, u: &mut Ui) {
         u.frame(
@@ -59,6 +82,21 @@ impl Panel for App {
         }
     }
     fn event(&mut self, u: &mut Ui, m: u32, w: usize, l: isize) -> bool {
+        if m >= 0xc000 && w == 0 && l == 0 {
+            static RELOAD: OnceLock<u32> = OnceLock::new();
+            let msg = *RELOAD.get_or_init(|| unsafe { RegisterWindowMessageW(wide("WinRust.TW.ReloadIfIdle.v1").as_ptr()) });
+            if m == msg && calendar_can_exit(self, u.h) {
+                u.close(true);
+                unsafe { SetWindowLongPtrW(u.h, 0, 0x5752); } // DWLP_MSGRESULT for a dialog procedure
+                return true;
+            }
+        }
+        if m == WM_WINDOWPOSCHANGING && self.tray_only && l != 0 {
+            unsafe {
+                let pos = &mut *(l as *mut WINDOWPOS);
+                pos.flags = (pos.flags & !SWP_SHOWWINDOW) | SWP_NOACTIVATE;
+            }
+        }
         if m == WM_DESTROY && !self.qa {
             unsafe {
                 Shell_NotifyIconW(NIM_DELETE, &tray(u));
@@ -72,6 +110,7 @@ impl Panel for App {
         }
         if m == WM_TIMER && w == 2 {
             unsafe {
+                self.tray_only = false;
                 KillTimer(u.h, 2);
                 ShowWindow(u.h, SW_HIDE);
             }

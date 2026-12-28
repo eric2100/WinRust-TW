@@ -74,6 +74,9 @@ impl App {
             rows_area: R::new(0, 0, 0, 0),
             cols: vec![],
             col_x: vec![],
+            col_w: vec![],
+            hmax: 0,
+            pin: 0,
             vbar: R::new(0, 0, 0, 0),
             perf_list: R::new(0, 0, 0, 0),
             perf_items: vec![],
@@ -95,14 +98,10 @@ impl App {
             lay.rows_area = R::new(body.l, body.t + hh, body.r, body.b);
             lay.cols = order::shown(&order::whole(d.cfg.cols.get(&(ui.page as usize)), cols.len()));
             let fixed: f64 = lay.cols.iter().map(|&i| col_width(&d.cfg, ui.page, i, cols[i].w)).sum();
-            let rest = (body.w() as f64 - fixed * s).max(px(140.0) as f64);
-            let mut x = body.l;
-            lay.col_x.push(x);
-            for &i in &lay.cols {
-                let w = col_width(&d.cfg, ui.page, i, cols[i].w);
-                x += if cols[i].w == 0.0 { rest as i32 } else { px(w) };
-                lay.col_x.push(x);
-            }
+            let rest = (body.w() as f64 - fixed * s).max(px(140.0) as f64) as i32;
+            lay.col_w = lay.cols.iter().map(|&i| if cols[i].w == 0.0 { rest } else { px(col_width(&d.cfg, ui.page, i, cols[i].w)) }).collect();
+            (lay.col_x, lay.hmax) = hscroll::borders(body.l, body.r, &lay.col_w, ui.hscroll as i32);
+            lay.pin = body.l + lay.col_w.first().copied().unwrap_or(0);
             lay.vbar = lay.rows_area;
         }
         match ui.page {
@@ -195,9 +194,10 @@ impl App {
                 let area_h = self.scroll_area_h(&ui, &lay);
                 let max_scroll = (self.content_height(&g, &ui, &lay, &d) - area_h).max(0.0);
                 ui.scroll = ui.scroll.clamp(0.0, max_scroll);
+                ui.hscroll = ui.hscroll.clamp(0.0, lay.hmax as f64);
                 ui.lay = Some(lay);
                 // the wheel and the refresh move rows under a pointer that stands still
-                if ui.hover_list && ui.drag.is_none() && ui.col_drag.is_none() && ui.head_drag.is_none() {
+                if ui.hover_list && ui.drag.is_none() && ui.hdrag.is_none() && ui.col_drag.is_none() && ui.head_drag.is_none() {
                     ui.hit = self.hit_test(&ui, ui.mouse.0, ui.mouse.1);
                 }
                 let ui = &*ui;
@@ -257,8 +257,9 @@ impl App {
         if self.search_rect.get() != r || self.search.visible() != show {
             self.search_rect.set(r);
             let lg = |v: i32| (v as f64 / s).round() as i32;
-            self.search.set_position(lg(r.l) + 10, lg(r.t) + 7);
-            self.search.set_size((lg(r.w()) - 44).max(40) as u32, 20);
+            if let Some(h) = self.search.handle.hwnd() {
+                sys::place(h, s, (lg(r.l) + 10, lg(r.t) + 7), ((lg(r.w()) - 44).max(40), 20));
+            }
             self.search.set_visible(show);
         }
         if self.search_cue.get() != lay.search_cue {

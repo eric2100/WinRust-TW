@@ -46,7 +46,7 @@ pub(super) fn save_state(latest: Option<&str>, note: &str) {
 pub(crate) fn autoupdate_watch() -> Result<String, String> {
     crate::install::purge_old_quarantine();
     if !autoupdate_enabled() {
-        return Ok(t!("автообновление отключено", "autoupdate: disabled", ar: "التحديث التلقائي: معطّل", ja: "自動更新: 無効", pt: "autoupdate: desativado", zh: "自动更新：已禁用", es: "autoupdate: desactivado", de: "autoupdate: deaktiviert", fr: "autoupdate : désactivé", tr: "autoupdate: devre dışı", tw: "自動更新：已停用", ko: "자동 업데이트: 사용 안 함", uk: "автооновлення: вимкнено").into());
+        return Ok(t!("автообновление отключено", "autoupdate: disabled", ar: "التحديث التلقائي: معطّل", ja: "自動更新: 無効", pt: "autoupdate: desativado", zh: "自动更新：已禁用", es: "autoupdate: desactivado", de: "autoupdate: deaktiviert", fr: "autoupdate : désactivé", tr: "autoupdate: devre dışı", tw: "自動更新：已停用", ko: "자동 업데이트: 사용 안 함", uk: "автооновлення: вимкнено", pl: "autoaktualizacja: wyłączona").into());
     }
     if !internet_online() {
         return Ok("autoupdate watch: offline".into()); // the task only knows that some network is up
@@ -59,7 +59,7 @@ pub(crate) fn autoupdate_watch() -> Result<String, String> {
     }
     // Default matches upstream behavior: silent background apply when Auto-update is on.
     let r = autoupdate(None);
-    if r.is_ok() && !i18n::install::stale_components(&i18n::install::installed_components()).is_empty() {
+    if r.is_ok() && !i18n::install::reload_enabled() && !i18n::install::stale_components(&i18n::install::installed_components()).is_empty() {
         remind(&tracked_version(), None); // programs still run their old copy until they are restarted
     }
     r
@@ -117,22 +117,28 @@ pub(crate) fn notify_user_update(version: &str) -> bool {
 pub(crate) const NOTIFY_SUPPRESSED: u32 = 3;
 
 pub(super) fn spawn_notify_in_console_session(exe: &Path, version: &str) -> bool {
+    let sid = unsafe { windows_sys::Win32::System::RemoteDesktop::WTSGetActiveConsoleSessionId() };
+    session_command(exe, sid, &format!("--notify {version}")).is_some_and(|code| code != NOTIFY_SUPPRESSED)
+}
+
+/// Run a fixed installer verb in the same interactive session as the component.
+/// A scheduled update runs in session zero, which cannot see the user's windows.
+pub(super) fn session_command(exe: &Path, sid: u32, args: &str) -> Option<u32> {
     use windows_sys::Win32::{
         Security::{DuplicateTokenEx, GetTokenInformation, SecurityImpersonation, TOKEN_ALL_ACCESS, TokenLinkedToken, TokenPrimary},
         System::{
             Environment::{CreateEnvironmentBlock, DestroyEnvironmentBlock},
-            RemoteDesktop::{WTSGetActiveConsoleSessionId, WTSQueryUserToken},
+            RemoteDesktop::WTSQueryUserToken,
             Threading::{CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, CreateProcessAsUserW, GetExitCodeProcess, PROCESS_INFORMATION, STARTUPINFOW, WaitForSingleObject},
         },
     };
     unsafe {
-        let sid = WTSGetActiveConsoleSessionId();
-        if sid == u32::MAX {
-            return false;
+        if sid == 0 || sid == u32::MAX {
+            return None;
         }
         let mut user_tok: HANDLE = null_mut();
         if WTSQueryUserToken(sid, &mut user_tok) == 0 {
-            return false;
+            return None;
         }
         // Prefer linked elevated token so a requireAdministrator exe can open inside the user's session without error 740.
         let mut linked: HANDLE = null_mut();
@@ -149,7 +155,7 @@ pub(super) fn spawn_notify_in_console_session(exe: &Path, version: &str) -> bool
         }
         CloseHandle(user_tok);
         if !dup {
-            return false;
+            return None;
         }
         // The popup must see the console user's USERPROFILE/APPDATA/TEMP, not SYSTEM's (#2326): from Session 0 a null
         // environment block inherits the watcher's. Without the user's block nothing safe can be started, and false is
@@ -157,9 +163,9 @@ pub(super) fn spawn_notify_in_console_session(exe: &Path, version: &str) -> bool
         let mut env: *mut core::ffi::c_void = null_mut();
         if CreateEnvironmentBlock(&mut env, prim, 0) == 0 {
             CloseHandle(prim);
-            return false;
+            return None;
         }
-        let mut cmd = wide(&format!("\"{}\" --notify {}", exe.display(), version));
+        let mut cmd = wide(&format!("\"{}\" {args}", exe.display()));
         let mut si: STARTUPINFOW = zeroed();
         si.cb = size_of::<STARTUPINFOW>() as u32;
         let desktop = wide(r"winsta0\default");
@@ -169,13 +175,12 @@ pub(super) fn spawn_notify_in_console_session(exe: &Path, version: &str) -> bool
         DestroyEnvironmentBlock(env);
         CloseHandle(prim);
         if !started {
-            return false;
+            return None;
         }
         let mut code = 0;
-        WaitForSingleObject(pi.hProcess, 60_000); // the popup closes itself after 20 s
-        GetExitCodeProcess(pi.hProcess, &mut code);
+        let ended = WaitForSingleObject(pi.hProcess, 60_000) == 0 && GetExitCodeProcess(pi.hProcess, &mut code) != 0;
         CloseHandle(pi.hProcess);
         CloseHandle(pi.hThread);
-        code != NOTIFY_SUPPRESSED
+        ended.then_some(code)
     }
 }

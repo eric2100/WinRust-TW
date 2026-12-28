@@ -1,7 +1,7 @@
 //! Win+V without Explorer (#171): the bar listens to the clipboard and keeps the last texts and images copied;
 //! Win+V opens a Windows 11-style clipboard panel with multi-line text cards, image previews, pin/unpin,
-//! individual remove, and clear all (preserving pinned and protected entries). In memory only: nothing is written to disk,
-//! and copies a password manager marks as private are not kept.
+//! individual remove, and clear all (preserving pinned and protected entries). In memory only, except the pinned texts
+//! (`saved.rs`, #3684), and copies a password manager marks as private are not kept.
 use std::{
     cell::{Cell, RefCell},
     mem::{size_of, zeroed},
@@ -38,6 +38,7 @@ pub(super) const EMPTY_H: i32 = 168;
 pub enum Content {
     Text(String),
     Image { dib: Packed, thumb: Vec<u8>, w: i32, h: i32 },
+    Files(Vec<String>), // the paths of a copy made in a file manager (#3398)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -53,13 +54,13 @@ impl Entry {
     pub(super) fn image_bytes(&self) -> usize {
         match &self.content {
             Content::Image { dib, thumb, .. } => dib.size() + thumb.len(),
-            Content::Text(_) => 0,
+            Content::Text(_) | Content::Files(_) => 0,
         }
     }
 
     pub(super) fn card_height(&self) -> i32 {
         match self.content {
-            Content::Text(_) => TEXT_CARD_H,
+            Content::Text(_) | Content::Files(_) => TEXT_CARD_H,
             Content::Image { .. } => IMG_CARD_H,
         }
     }
@@ -84,6 +85,8 @@ pub(super) struct PanelState {
     pub(super) hover: Option<Hit>,
     pub(super) tracking: bool,
     pub(super) dragging: bool,
+    pub(super) query: String,     // what was typed to search (#3397); empty: every card shows
+    pub(super) shown: Vec<usize>, // the places in HIST of the cards on show, in their order
 }
 
 thread_local! {
@@ -94,6 +97,7 @@ thread_local! {
 
 /// Starts listening (WM_CLIPBOARDUPDATE comes to `bar`).
 pub unsafe fn init(bar: HWND) {
+    HIST.set(saved::read());
     AddClipboardFormatListener(bar);
 }
 
@@ -111,31 +115,35 @@ pub fn is_open() -> bool {
     PANEL_HW.load(Ordering::SeqCst) != 0
 }
 
-/// Forward a navigation key to the panel (called from the hook thread). Returns true if the
+/// Forward a navigation key or a typed one to the panel (called from the hook thread). Returns true if the
 /// panel is open, so the hook eats the key instead of letting it reach the focused window.
-pub unsafe fn forward_key(vk: u16) -> bool {
+pub unsafe fn forward_key(vk: u16, scan: u16, shift: bool, altgr: bool) -> bool {
     let hw = PANEL_HW.load(Ordering::SeqCst) as HWND;
     if hw.is_null() {
         return false;
     }
-    PostMessageW(hw, KEY, vk as usize, 0);
+    PostMessageW(hw, KEY, vk as usize, search::pack(scan, shift, altgr));
     true
 }
 
 pub(super) fn empty_hint(snip: winrust_common::shortcuts::Shortcut) -> String {
     if snip.is_none() {
-        winrust_common::t!("Скопируйте текст или сделайте скриншот, чтобы сохранить изображение", "Copy text or take a screenshot to save an image", ar: "انسخ نصًا أو التقط لقطة شاشة لحفظ صورة", ja: "テキストのコピーやスクリーンショットで画像を保存できます", pt: "Copie texto ou faça uma captura de tela para salvar uma imagem", zh: "复制文本或截图以保存图片", es: "Copia texto o haz una captura de pantalla para guardar una imagen", de: "Text kopieren oder einen Screenshot für ein Bild machen", fr: "Copiez du texte ou faites une capture d’écran pour une image", tr: "Metin kopyala veya görsel kaydetmek için ekran görüntüsü al", tw: "複製文字或擷取螢幕畫面以儲存圖片", uk: "Скопіюйте текст або зробіть знімок екрана, щоб зберегти зображення").into()
+        winrust_common::t!("Скопируйте текст или сделайте скриншот, чтобы сохранить изображение", "Copy text or take a screenshot to save an image", ar: "انسخ نصًا أو التقط لقطة شاشة لحفظ صورة", ja: "テキストのコピーやスクリーンショットで画像を保存できます", pt: "Copie texto ou faça uma captura de tela para salvar uma imagem", zh: "复制文本或截图以保存图片", es: "Copia texto o haz una captura de pantalla para guardar una imagen", de: "Text kopieren oder einen Screenshot machen, um ein Bild zu speichern", fr: "Copiez du texte ou faites une capture d’écran pour une image", tr: "Metin kopyala veya görsel kaydetmek için ekran görüntüsü al", tw: "複製文字或擷取螢幕畫面以儲存圖片", uk: "Скопіюйте текст або зробіть знімок екрана, щоб зберегти зображення", pl: "Skopiuj tekst lub zrób zrzut ekranu, aby zapisać obraz").into()
     } else {
-        winrust_common::tf!("Скопируйте текст или сделайте скриншот ({})", "Copy text or press {} to save an image", ar: "انسخ نصًا أو اضغط {} لحفظ صورة", ja: "テキストのコピーや {} で画像を保存できます", pt: "Copie texto ou use {} para salvar uma imagem", zh: "复制文本或按 {} 截取图片", es: "Copia texto o pulsa {} para guardar una imagen", de: "Text kopieren oder {} für ein Bild drücken", fr: "Copiez du texte ou utilisez {} pour une image", tr: "Metin kopyala veya {} ile görsel yakala", tw: "複製文字或按 {} 擷取圖片", uk: "Скопіюйте текст або зробіть знімок екрана ({})", snip.format())
+        winrust_common::tf!("Скопируйте текст или сделайте скриншот ({})", "Copy text or press {} to save an image", ar: "انسخ نصًا أو اضغط {} لحفظ صورة", ja: "テキストのコピーや {} で画像を保存できます", pt: "Copie texto ou use {} para salvar uma imagem", zh: "复制文本或按 {} 截取图片", es: "Copia texto o pulsa {} para guardar una imagen", de: "Text kopieren oder {} drücken, um ein Bild zu speichern", fr: "Copiez du texte ou utilisez {} pour une image", tr: "Metin kopyala veya {} ile görsel yakala", tw: "複製文字或按 {} 擷取圖片", uk: "Скопіюйте текст або зробіть знімок екрана ({})", pl: "Skopiuj tekst lub naciśnij {}, aby zapisać obraz", snip.format())
     }
 }
 
 mod clipboard;
 mod draw;
+mod files;
 mod layout;
 pub(crate) use layout::clamp_to_work;
 mod pack;
 mod panel;
+mod saved;
+mod search;
+pub use search::hook_key;
 mod store;
 mod wnd;
 #[cfg(test)]
