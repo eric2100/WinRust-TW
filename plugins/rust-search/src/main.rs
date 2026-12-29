@@ -16,6 +16,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+mod availability;
 mod common;
 mod coverage;
 mod repair;
@@ -97,7 +98,7 @@ fn serve(drive: char, allow: Option<String>) -> Result<(), String> {
     let sa = pipe_security(allow.as_deref())?;
     winrust_common::mem::enable_privilege("SeBackupPrivilege"); // `names_of` / ReFS walk also opens files closed to SYSTEM
     let t = Instant::now();
-    let (idx, loaded, count) = match volume_fs(drive) {
+    let (idx, loaded, count) = match availability::ready(|| volume_fs(drive), thread::sleep) {
         Ok(Some(VolumeFs::Refs)) => refs::start_service(drive)?,
         Ok(Some(VolumeFs::Ntfs)) | Err(_) => start_ntfs_service(drive)?,
         Ok(None) => return Err(refs::unsupported_fs_error(drive)),
@@ -206,9 +207,9 @@ fn main() {
         return;
     }
     let mut args: Vec<String> = winrust_common::launch::args().skip(1).collect();
-    if args.first().is_some_and(|a| a == "--add-index") {
+    if args.first().is_some_and(|a| matches!(a.as_str(), "--add-index" | "--resume-index")) {
         let Some((d, sid)) = install::index_request(&args[1..]) else { std::process::exit(2) };
-        if repair::add(d, sid).is_err() { std::process::exit(1); }
+        if repair::add(d, sid, args[0] == "--resume-index").is_err() { std::process::exit(1); }
         return;
     }
     let (mut drive, mut explicit) = ('C', None);

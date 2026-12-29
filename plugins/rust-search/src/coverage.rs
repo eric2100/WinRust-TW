@@ -77,7 +77,23 @@ pub(crate) fn missing(scope: &str) -> Report {
     let Ok(_com) = com() else { return Report::default() };
     let Ok(folder) = root() else { return Report::default() };
     let task = |d| unsafe { folder.GetTask(&BSTR::from(format!("rs-search-{d}"))) }.map(|_| ());
-    missing_from(drive_letters(), scope, &rules, task, pipe_status, supported)
+    let drives = drive_letters();
+    let mut report = missing_from(drives.clone(), scope, &rules, task, pipe_status, supported);
+    for d in drives {
+        if !(scope == "*" || scope.contains(d)) || rules.iter().any(|r| r.hides_drive(d))
+            || report.drives.contains(&d) || pipe_status(d) != ERROR_FILE_NOT_FOUND {
+            continue;
+        }
+        let candidate = match unsafe { folder.GetTask(&BSTR::from(format!("rs-search-{d}"))) } {
+            Ok(t) => unsafe { t.State() }.is_ok_and(|s| s == windows::Win32::System::TaskScheduler::TASK_STATE_READY),
+            // A normal desktop cannot read SYSTEM tasks. Check again after elevation.
+            Err(e) => e.code() == windows::Win32::Foundation::E_ACCESSDENIED,
+        };
+        if candidate && supported(d) {
+            report.offline.push(d);
+        }
+    }
+    report
 }
 
 fn exclusions(path: &std::path::Path) -> Option<Vec<Exclude>> {
@@ -88,6 +104,7 @@ fn exclusions(path: &std::path::Path) -> Option<Vec<Exclude>> {
 #[derive(Default)]
 pub(crate) struct Report {
     pub drives: Vec<char>,
+    pub offline: Vec<char>,
     pub needs_install: bool,
 }
 

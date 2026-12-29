@@ -39,6 +39,9 @@ pub(super) fn notice(s: &St) -> Option<(RECT, String)> {
         if s.needs_install { return (rect(s), format!("{}   ·   {}", labels::missing(&drives), labels::reinstall())); }
         let key = cached(Action::SearchIndex);
         let hint = if key.is_none() { String::new() } else { format!("   {}", key.display()) };
+        if !s.offline.is_empty() {
+            return (rect(s), format!("{}{hint}", labels::recover(&drives)));
+        }
         (rect(s), format!("{}   ·   {}{hint}", labels::missing(&drives), Action::SearchIndex.label()))
     })
 }
@@ -76,14 +79,16 @@ unsafe fn choose(h: HWND) {
         let Some(&d) = drives.get((id as usize).wrapping_sub(1)) else { return };
         d
     };
-    if ask_box(h, &labels::confirm(drive), MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) == IDYES {
-        check(h, Some(drive));
+    let resume = st(|s| s.offline.contains(&drive));
+    let question = if resume { labels::resume(drive) } else { labels::confirm(drive) };
+    if ask_box(h, &question, MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) == IDYES {
+        check(h, Some((drive, resume)));
     }
 }
 
 /// Probe when the card opens, never per keystroke. Recheck the signed-in user's exclusions just
 /// before UAC as another account may answer it. Only the local confirmation dialog can request a write.
-pub(super) fn check(h: HWND, add: Option<char>) {
+pub(super) fn check(h: HWND, add: Option<(char, bool)>) {
     if st(|s| {
         if s.checking_drives {
             s.recheck_drives |= add.is_none();
@@ -101,10 +106,12 @@ pub(super) fn check(h: HWND, add: Option<char>) {
     std::thread::spawn(move || {
         let inspect = || winrust_common::search::index_scope().map(|scope| coverage::missing(&scope)).unwrap_or_default();
         let mut report = inspect();
-        let added = add.filter(|d| !report.needs_install && report.drives.contains(d)).and_then(|d| {
-            let result = elevate::request(hw as HWND, d);
+        let added = add.filter(|(d, resume)| {
+            if *resume { report.offline.contains(d) } else { !report.needs_install && report.drives.contains(d) }
+        }).and_then(|(d, resume)| {
+            let result = elevate::request(hw as HWND, d, resume);
             report = inspect();
-            result.map(|ok| ok && !report.drives.contains(&d))
+            result.map(|ok| ok && (resume || !report.drives.contains(&d)))
         });
         *UPDATE.lock().unwrap() = Some(Update { report, added, requested: add.is_some() });
         unsafe { PostMessageW(hw as HWND, WM_DRIVES, 0, 0); }
@@ -117,7 +124,9 @@ pub(super) unsafe fn receive(h: HWND) {
     let open = st(|s| {
         s.checking_drives = false;
         if update.requested { s.busy = false; }
+        s.offline = update.report.offline;
         s.missing = update.report.drives;
+        s.missing.extend_from_slice(&s.offline);
         if again { s.missing.clear(); }
         s.needs_install = update.report.needs_install;
         if visible(s) && s.sel >= s.top + rows(s) {

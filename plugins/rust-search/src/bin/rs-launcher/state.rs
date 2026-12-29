@@ -67,6 +67,7 @@ pub(crate) struct St {
     pub(crate) text: Vec<u16>,
     pub(crate) pending_input: Option<u16>,
     pub(crate) results: Vec<String>,
+    pub(crate) offline: Vec<char>,
     pub(crate) missing: Vec<char>,
     pub(crate) needs_install: bool,
     pub(crate) checking_drives: bool,

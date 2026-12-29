@@ -52,3 +52,18 @@ pub(super) fn outcome(ok: bool) -> &'static str {
             pl: "Nie udało się rozpocząć indeksowania. Sprawdź instalację rust-search i Harmonogram zadań.")
     }
 }
+
+pub(super) fn recover(drives: &str) -> String {
+    tf!("Индекс недоступен: {drives} · Исправить", "Index unavailable: {drives} · Repair",
+        tw: "搜尋索引尚未就緒：{drives}　點此修復", zh: "搜索索引尚未就绪：{drives}　点击修复",
+        ja: "索引が利用できません：{drives} · 修復", de: "Index nicht verfügbar: {drives} · Reparieren")
+}
+
+pub(super) fn resume(d: char) -> String {
+    tf!("Запустить существующую задачу поиска для {d}:? Отключённые задачи не запускаются.",
+        "Start the existing search task for {d}:? Disabled tasks stay disabled.",
+        tw: "要啟動 {d}: 原有的搜尋排程嗎？已停用的排程會維持停用。",
+        zh: "要启动 {d}: 原有的搜索任务吗？已禁用的任务将保持禁用。",
+        ja: "{d}: の既存の検索タスクを開始しますか？無効なタスクは開始しません。",
+        de: "Vorhandene Suchaufgabe für {d}: starten? Deaktivierte Aufgaben bleiben deaktiviert.")
+}
