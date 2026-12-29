@@ -6,6 +6,7 @@ use std::{
 };
 
 mod close;
+pub mod owned;
 mod reload_text;
 pub use reload_text::{reload_label, reload_hint};
 mod stale;
@@ -13,7 +14,7 @@ mod updates;
 
 pub use stale::{
     CompState, component_exe_paths, component_statuses, is_running_stale, matches_exe_or_old,
-    read_last_install_log_autoupdate, restart_all_stale_components, restart_stale_component,
+    read_last_install_log_autoupdate, restart_all_stale_components, restart_stale_component, restart_stale_topbar,
     running_exe_snapshot, stale_components,
 };
 pub use updates::{

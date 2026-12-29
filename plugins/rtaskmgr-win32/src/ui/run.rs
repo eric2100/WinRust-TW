@@ -62,6 +62,11 @@ impl Runs {
     /// `dc` has the font already.
     fn work_out(&mut self, dc: HDC, w: &[u16]) -> Option<Run> {
         const MAX: usize = 100;
+        // On double-byte Windows, shaped glyph positions can differ from DrawTextW
+        // even for ASCII process names. Cache the fallback with the font run.
+        if unsafe { winapi::um::winuser::GetSystemMetrics(winapi::um::winuser::SM_DBCSENABLED) } != 0 {
+            return None;
+        }
         if w.is_empty() || w.len() > MAX || w.iter().any(|&c| c < 32) {
             return None;
         }
@@ -170,7 +175,7 @@ mod tests {
                 let font = CreateFontW(-13, 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET, 0, 0, 0, 0, name.as_ptr());
                 let old = SelectObject(dc, font as HGDIOBJ);
                 let text: Vec<u16> = "12,4".encode_utf16().collect();
-                assert_eq!(Runs::default().work_out(dc, &text).is_some(), short && plain_digits(), "{face}");
+                assert_eq!(Runs::default().work_out(dc, &text).is_some(), short && plain_digits() && GetSystemMetrics(SM_DBCSENABLED) == 0, "{face}");
                 SelectObject(dc, old);
                 DeleteObject(font as HGDIOBJ);
                 DeleteDC(dc);

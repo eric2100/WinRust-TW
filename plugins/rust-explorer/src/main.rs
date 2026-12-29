@@ -34,7 +34,9 @@ mod progress; // the Windows 11 style file-operation dialog: percentage, speed, 
 mod shellwin; // registers the window as a shell window: "Show in folder" from other apps selects the file
 mod classic; // the desktop hands Explorer's own folder windows (explorer.exe /select) over to us (#342)
 mod menu; // the folder's own menu, painted in our colours
+mod item_tip; // full-filename and metadata hover tooltip for list items
 mod preview; // the picture next to the pointer over pictures and videos
+mod availability; // "Availability status" column of cloud files (Cloud Files API placeholders)
 mod copy_conflicts;
 mod task_dialog; mod checksum; // "SHA-256 checksum" of a file, compared with the one on the clipboard
 mod power; // the desktop's Alt+F4: shut down, restart, sleep, sign out
@@ -52,6 +54,7 @@ mod desktop; mod desk_sys; mod fences; // desktop system rows + desktop fences
 mod newfile; // "New" submenu: registry ShellNew file types with their icons, plus "New file type…"
 mod layouts; // desktop icon history, manual checkpoints and undo restore
 mod listing;
+mod date_format;
 mod actions; mod ask_delete; mod icons_only; mod batch_rename; // the question before the Recycle Bin (#1931); Rename: the name box on one item, a window for several
 mod undo; // Ctrl+Z / Ctrl+Y: undo and redo file operations made through this window
 mod menus;
@@ -69,7 +72,7 @@ mod clipcue; // the cue on files waiting on the clipboard: cut = dimmed icon, co
 mod share; mod ownstyle; // ownstyle: the file manager's own theme (#1426)
 mod thumbq; // which picture is made next: the rows on screen first
 mod viewmode; mod selmenu; mod compact; // compact (#1786): "Decrease space between items", spacing numbers, pure and tested
-mod folder_dates; mod folders; // each folder's sort order, view and how often it is opened
+mod folder_dates; mod folders; mod shellbags; // each folder's sort order, view, visits, and Windows Explorer ShellBags fallback
 mod wm; mod runtime_guard; // custom: crash breadcrumbs and a message pump that survives GetMessageW errors
 use wm::{WM_DESKCHANGED, WM_DESTHUMB, WM_DIRSIZE, WM_GO, WM_JOB, WM_LABEL_FULL, WM_LOOK, WM_NAV, WM_NET, WM_PICTURE, WM_RENAMED, WM_RETRY, WM_SEARCH, WM_SELECT, WM_TAB, WM_TAB_DRAG, WM_TAB_DRAG_LEAVE, WM_TAB_MOVE, WM_THUMB, WM_THUMB_ICON};
 use places::*;

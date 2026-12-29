@@ -1,4 +1,7 @@
 //! Repeatable restart/rollback tests. They never open or stop a live WinRust process.
+#[path = "../src/install/staging.rs"]
+#[allow(dead_code)]
+mod staging;
 #[path = "../src/update/swap.rs"]
 #[allow(dead_code)]
 mod swap;

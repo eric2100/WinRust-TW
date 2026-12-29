@@ -3,7 +3,7 @@ pub fn menu_dump(paths: &[PathBuf]) -> Vec<String> {
     use windows::Win32::UI::WindowsAndMessaging::{GetMenuItemCount, GetMenuItemID, GetMenuStringW, GetSubMenu, MF_BYPOSITION};
     fn walk(cm2: Option<&IContextMenu2>, m: HMENU, depth: usize, out: &mut Vec<String>) {
         unsafe {
-            strip_system_zip(m);
+            crate::sh::strip_system_zip(m);
             for i in 0..GetMenuItemCount(Some(m)).max(0) as u32 {
                 let mut b = [0u16; 256];
                 let n = GetMenuStringW(m, i, Some(&mut b), MF_BYPOSITION);

@@ -14,7 +14,7 @@ pub(crate) fn store_catalog() -> Option<Vec<(winrust_common::mods::Entry, bool)>
             let l = mods::catalog()?;
             let signed = mods::fetch(&format!("{}verified.txt", mods::STORE))
                 .zip(mods::fetch(&format!("{}verified.sig", mods::STORE)))
-                .and_then(|(t, s)| signed::verified(t.as_bytes(), &s, signed::KEY))
+                .and_then(|(t, s)| signed::verified(t.as_bytes(), &s, signed::STORE_KEY))
                 .unwrap_or_default();
             *CHECKED.lock().unwrap() = Some(signed.into_iter().map(|(h, f)| (f, h)).collect());
             *CACHE.lock().unwrap() = Some((Instant::now(), l.clone()));

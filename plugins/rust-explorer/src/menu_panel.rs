@@ -82,7 +82,7 @@ struct Page {
 impl Drop for Page {
     fn drop(&mut self) {
         unsafe {
-            if self.icons != 0 as _ {
+            if self.icons != 0 {
                 ImageList_Destroy(self.icons);
             }
         }

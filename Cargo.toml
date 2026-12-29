@@ -15,11 +15,15 @@ path = "src/install/layout_backup.rs"
 
 [[test]]
 name = "install-owned"
-path = "src/install/owned.rs"
+path = "common/src/install/owned.rs"
 
 [[test]]
 name = "wintools-links"
 path = "src/install/wintools_links.rs"
+
+[[test]]
+name = "install-assoc"
+path = "src/install/tools/assoc.rs"
 
 [[test]]
 name = "install-selection"
@@ -50,11 +54,15 @@ name = "ui-wintools-state"
 path = "src/ui/wintools_state.rs"
 
 [[test]]
+name = "ui-model"
+path = "src/ui/model.rs"
+
+[[test]]
 name = "update-manifest"
 path = "src/update/manifest.rs"
 [[test]]
 name = "update-swap"
-path = "src/update/swap.rs"
+path = "tests/update_swap.rs"
 
 [[test]]
 name = "update-schedule"
@@ -71,6 +79,9 @@ path = "src/install/sweep.rs"
 [[test]]
 name = "install-put"
 path = "src/install/put.rs"
+[[test]]
+name = "install-stage-dir"
+path = "src/install/stage_dir.rs"
 
 [[test]]
 name = "install-shell"

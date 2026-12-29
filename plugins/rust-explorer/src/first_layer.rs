@@ -230,7 +230,7 @@ fn available(path: &Path) -> Vec<String> {
         if query_shell_menu(&cm, m, CMF_NORMAL).is_err() {
             return vec![];
         }
-        strip_system_zip(m);
+        crate::sh::strip_system_zip(m);
         entries(m).into_iter().map(|(_, name)| name).collect()
     }
 }

@@ -166,10 +166,14 @@ pub(crate) fn get(px: i32) -> *mut GpBitmap {
 
 /// The arrow bitmap for `px`, built once (never call inside a `SURFACE` borrow).
 pub(crate) unsafe fn ensure(px: i32) -> *mut GpBitmap {
+    ensure_with(px, || load_custom(px))
+}
+
+unsafe fn ensure_with(px: i32, custom: impl FnOnce() -> Option<(Box<[u32]>, *mut GpBitmap)>) -> *mut GpBitmap {
     if px <= 0 || !shown() { return ptr::null_mut(); }
     let hit = get(px);
     if !hit.is_null() { return hit; }
-    let Some((buf, gp)) = load_custom(px).or_else(|| load_arrow(px)) else { return ptr::null_mut(); };
+    let Some((buf, gp)) = custom().or_else(|| load_arrow(px)) else { return ptr::null_mut(); };
     ARROW.with_borrow_mut(|m| { m.insert(px, CachedArrow { gp, _buf: buf }); });
     gp
 }
@@ -272,7 +276,9 @@ mod tests {
             let (mut tok, mut inp): (usize, windows_sys::Win32::Graphics::GdiPlus::GdiplusStartupInput) = (0, std::mem::zeroed());
             inp.GdiplusVersion = 1;
             assert_eq!(windows_sys::Win32::Graphics::GdiPlus::GdiplusStartup(&mut tok, &inp, ptr::null_mut()), 0);
-            let _ = ensure(48);
+            // Exercise the stock fallback regardless of the system-wide Shell Icons override.
+            ARROW.with_borrow_mut(|m| m.clear());
+            let _ = ensure_with(48, || None);
             let ok = ARROW.with_borrow(|m| {
                 let Some(c) = m.get(&48) else { return false; };
                 if c._buf.len() != 48 * 48 { return false; }
@@ -282,6 +288,7 @@ mod tests {
                 }}
                 any > 100 && top == 0 && bottom_right == 0
             });
+            ARROW.with_borrow_mut(|m| m.clear());
             windows_sys::Win32::Graphics::GdiPlus::GdiplusShutdown(tok);
             assert!(ok, "the arrow should be opaque only in the bottom-left quadrant");
         }

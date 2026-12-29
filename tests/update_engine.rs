@@ -1,6 +1,8 @@
 #[allow(dead_code)]
 #[path = "../src/update/manifest.rs"]
 mod manifest;
+#[path = "../src/install/staging.rs"]
+mod staging;
 #[allow(dead_code)]
 #[path = "../src/update/swap.rs"]
 mod swap;
@@ -179,6 +181,35 @@ fn stage_two_checks_the_restored_exe_even_without_a_sweep() {
 }
 
 #[test]
+fn stage_two_keeps_stable_plugin_marker_pending_until_recovery() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+
+    let root = temp_root("plugin-recovery");
+    let work = root.join("work");
+    fs::create_dir(&work).unwrap();
+    let save = |v: &str| fs::write(root.join("plugins.txt"), v).map_err(|e| e.to_string());
+    save("v0.8.7").unwrap();
+    let apply = || engine::apply_embedded(
+        &work, "v0.8.8", &[("rs-shell.exe", b"new")], |name| vec![root.join(name)], &copy_place,
+        || Some(Ok(false)), || save("v0.8.8"),
+    );
+    let backup = root.join("rs-shell.exe.old");
+    fs::write(&backup, b"old").unwrap();
+    let busy = fs::OpenOptions::new().read(true).share_mode(1).open(&backup).unwrap();
+    let err = apply().unwrap_err();
+    assert!(err.starts_with("v0.8.8: ") && err.contains("rs-shell.exe"), "{err}");
+    assert_eq!(fs::read_to_string(root.join("plugins.txt")).unwrap(), "v0.8.7");
+    assert!(!root.join("plugins-build.txt").exists());
+    drop(busy);
+    apply().unwrap();
+    assert_eq!(fs::read(root.join("rs-shell.exe")).unwrap(), b"new");
+    assert_eq!(fs::read_to_string(root.join("plugins.txt")).unwrap(), "v0.8.8");
+    assert!(!root.join("plugins-build.txt").exists());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn locked_swap_backup_keeps_release_pending_until_recovery() {
     use std::os::windows::fs::OpenOptionsExt;
     let root = temp_root("pending-recovery");
@@ -193,6 +224,7 @@ fn locked_swap_backup_keeps_release_pending_until_recovery() {
     let busy = fs::OpenOptions::new().read(true).share_mode(1).open(&backup).unwrap();
     swap::sweep_target(&target, true);
     assert!(!target.exists() && backup.exists());
+    assert_eq!(fs::read(root.join("rs-shell.exe.new")).unwrap(), b"staged");
 
     let base = "https://example.test/releases";
     let (transport, key) = build_release(base, "v0.8.8", &[("rs-shell.exe", b"new")]);
@@ -206,6 +238,7 @@ fn locked_swap_backup_keeps_release_pending_until_recovery() {
     let installed = fs::read(&target).unwrap();
     let _ = fs::remove_dir_all(&root);
     let err = result.unwrap_err();
+    assert!(err.starts_with("v0.8.8: "), "{err}");
     assert!(err.contains("rs-shell.exe"));
     assert!(!err.contains(&winrust_common::install::up_to_date("v0.8.8")));
     assert_eq!(recorded, "v0.8.7");

@@ -36,6 +36,7 @@ pub(crate) struct App {
     pub(crate) prompt: Option<Prompt>, // the bottom bar asks for a Wi-Fi password or a hidden network's name
     pub(crate) edit: isize,            // its text field (HWND), 0 when no prompt
     pub(crate) app_query: String,      // lowercase search text on the Apps page
+    pub(crate) app_query_auto: bool,   // pre-filled from CLI/reopen: fall back to full list if nothing matches (#3923)
     pub(crate) found: Option<(String, String)>, // the row (section, label) a search result opened: it is marked
     pub(crate) msg: Option<String>,    // a Wi-Fi status shown in the bottom bar
     pub(crate) connecting: Option<(String, String, bool)>, // (SSID, profile, profile made just now): waiting for the result
@@ -103,6 +104,7 @@ pub(crate) const ICONS: [(&str, u32); 16] = [
 
 pub(crate) const ROW_H: i32 = 52;
 pub(crate) const DETAIL_H: i32 = 34; // an expanded detail line of the Right-click menu page
+pub(crate) const SIDE_BTN: i32 = 34; // the button at the right end of a row: a folder or a trash can
 pub(crate) const DETAIL_INDENT: i32 = 26; // its extra left indent
 pub(crate) const HEAD_GAP: i32 = 14; // the space between two cards, inside the height of a header row
 pub(crate) const HEAD: i32 = 100; // the strip above the page: title and caption buttons
