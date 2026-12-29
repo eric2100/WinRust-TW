@@ -246,24 +246,6 @@ pub(super) unsafe fn invoke_shell_verb(cm: &IContextMenu, hwnd: HWND, id: i32, p
     res
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn start_pin_verbs_are_hidden_and_home_pins_are_not() {
-        assert!(is_start_pin_verb("PinToStartScreen"));
-        assert!(is_start_pin_verb("UnpinFromStartScreen"));
-        assert!(is_start_pin_verb("PinToStart"));
-        assert!(is_start_pin_verb("unpinfromstart"));
-        assert!(is_start_pin_verb("pin"));
-        assert!(is_start_pin_verb("unpin"));
-        assert!(!is_start_pin_verb("pintohome"));
-        assert!(!is_start_pin_verb("unpinfromhome"));
-        assert!(!is_start_pin_verb("taskbarpin"));
-    }
-}
-
 /// Localized display name of Windows' "Send to > Compressed (zipped) folder", cached once to avoid per-click disk I/O.
 pub(crate) fn system_zip_name() -> Option<String> {
     static NAME: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
@@ -298,5 +280,23 @@ pub(super) unsafe fn strip_menu_name(menu: HMENU, name: &str) {
                 let _ = DeleteMenu(menu, i as u32, MF_BYPOSITION);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn start_pin_verbs_are_hidden_and_home_pins_are_not() {
+        assert!(is_start_pin_verb("PinToStartScreen"));
+        assert!(is_start_pin_verb("UnpinFromStartScreen"));
+        assert!(is_start_pin_verb("PinToStart"));
+        assert!(is_start_pin_verb("unpinfromstart"));
+        assert!(is_start_pin_verb("pin"));
+        assert!(is_start_pin_verb("unpin"));
+        assert!(!is_start_pin_verb("pintohome"));
+        assert!(!is_start_pin_verb("unpinfromhome"));
+        assert!(!is_start_pin_verb("taskbarpin"));
     }
 }

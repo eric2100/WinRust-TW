@@ -9,6 +9,8 @@ mod swap;
 #[allow(dead_code)]
 #[path = "../src/update/engine.rs"]
 mod engine;
+#[path = "update_engine/embedded.rs"]
+mod embedded;
 
 use ed25519_dalek::{Signer, SigningKey};
 use engine::{ReleaseConfig, ReleaseTransport, check_release, combine_outcomes, available_version, needs_update, place_own};
@@ -190,7 +192,7 @@ fn stage_two_keeps_stable_plugin_marker_pending_until_recovery() {
     fs::create_dir(&work).unwrap();
     let save = |v: &str| fs::write(root.join("plugins.txt"), v).map_err(|e| e.to_string());
     save("v0.8.7").unwrap();
-    let apply = || engine::apply_embedded(
+    let apply = || embedded::apply_embedded(
         &work, "v0.8.8", &[("rs-shell.exe", b"new")], |name| vec![root.join(name)], &copy_place,
         || Some(Ok(false)), || save("v0.8.8"),
     );
