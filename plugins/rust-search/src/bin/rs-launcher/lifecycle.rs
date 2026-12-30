@@ -220,6 +220,7 @@ pub(crate) unsafe fn refresh(h: HWND) {
     crate::reload::worker(move || {
         // pinned matches lead ask()'s answer; they go above the calculator, command and mod rows too, so Enter opens them
         let mut found = ask_with_layout(&q);
+        winrust_common::apps::include_system_links(&mut found, &q);
         let pins = winrust_common::search::pins();
         let n = found.iter().take_while(|p| winrust_common::search::is_pinned(&pins, p)).count();
         let mut res: Vec<String> = found.drain(..n).collect();
