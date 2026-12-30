@@ -9,6 +9,38 @@ use shell::{is_real_folder_bg, try_shell_bg, use_shell_bg};
 const SHADOWS: i32 = 77;
 const SYSTEM_ICONS_MENU: i32 = 78;
 const AUTO_SORT: i32 = 79;
+/// True when `dir` is a real filesystem directory (not This PC, search results, Recycle Bin, ZIP archive, or MTP device).
+fn is_real_folder_bg(dir: &Path, searching: bool) -> bool {
+    !searching && !no_folder(dir) && !is_bin(dir) && zipx::split_zip(dir).is_none()
+        && !sh::is_portable(&dir.to_path_buf()) && dir.is_absolute() && dir.is_dir()
+}
+
+/// Opens Windows' native background Shell context menu (desktop or real directory) and handles WinRust actions.
+/// Returns `true` if the Shell menu ran, or `false` if busy/refused so the caller falls back to WinRust's menu.
+#[allow(unsafe_op_in_unsafe_fn)]
+unsafe fn try_shell_bg(h: HWND, dir: &Path, desktop: bool, at: Option<POINT>) -> bool {
+    if sh::is_busy() { return false; }
+    let custom_terms = if console_dir(dir) { terminals::load_entries() } else { Vec::new() };
+    let mut extra = vec![(MENU_BG_FULL, full_menu_label())];
+    if console_dir(dir) {
+        for e in &custom_terms { extra.push((e.id, e.terminal.label.as_str())); }
+        extra.push((terminals::MENU_CUSTOM_TERM_EDIT, terminals::edit_label()));
+    }
+    let picked = if desktop { sh::show(h, &[], &extra, at, false) } else { sh::show_folder_bg(h, dir, &extra, at) };
+    match picked {
+        Ok(sh::MenuChoice::Custom(id)) if id == MENU_BG_FULL => flip_marker(&full_menu_marker()),
+        Ok(sh::MenuChoice::Custom(id)) if terminals::handle_id(h, id, &custom_terms, dir) => {}
+        Ok(sh::MenuChoice::Custom(id)) if id == MENU_PROPERTIES => properties(&dir.to_path_buf()),
+        Ok(sh::MenuChoice::Paste) => { paste(h, &dir.to_path_buf()); reload(h); }
+        Ok(sh::MenuChoice::Shell { mutates }) if !desktop => {
+            if mutates { record_unsupported(); }
+            reload(h);
+        }
+        Ok(_) => {}
+        Err(_) => return false,
+    }
+    true
+}
 
 /// Right click on empty space: the folder's own menu.
 #[allow(unsafe_op_in_unsafe_fn)]
@@ -46,6 +78,7 @@ pub(crate) unsafe fn folder_commands(h: HWND, at: Option<POINT>, toolbar: bool) 
     let m = CreatePopupMenu();
     let mut layouts_menu = layouts::Menu::default();
     let mut apps = super::app_menu::Menu::default();
+    let mut custom_terms = Vec::new();
     // One row per family: two kinds of "new", five ways to open a terminal here, six switches of how the desktop looks.
     // A column of nineteen equal rows is read from the top every time; each family is a submenu now.
     let disk = env::var_os("ProgramFiles").map(|p| PathBuf::from(p).join(r"winrust-disk\wiztree.exe")).filter(|p| p.is_file());
@@ -68,8 +101,10 @@ pub(crate) unsafe fn folder_commands(h: HWND, at: Option<POINT>, toolbar: bool) 
         menu::item(term, 34, "\u{E7EF}", ps_admin_label(), false);
         if wt().is_some() { menu::item(term, 18, "\u{E756}", term_label(), false); }
         if code().is_some() { menu::item(term, 19, "\u{E943}", code_label(), false); }
+        custom_terms = terminals::append_bg_items(term);
         menu::submenu(m, "\u{E756}", t!("Терминал", "Terminal", ar: "الوحدة الطرفية", ja: "ターミナル", pt: "Terminal", zh: "在终端中打开", es: "Terminal", de: "Terminal", fr: "Terminal", tr: "Terminal", tw: "在終端機中開啟", uk: "Термінал", pl: "Terminal"), term);
     }
+    let goto_entries = goto::append_submenu(m, &[], Some(&dir));
     menu::sep(m);
     if !desk() {
         let sort = CreatePopupMenu();
@@ -189,6 +224,7 @@ pub(crate) unsafe fn folder_commands(h: HWND, at: Option<POINT>, toolbar: bool) 
     if id == 98 && toolbar { return sh::menu_settings(h); }
     if !desk() && id >= 0x9600 { return custom.apply(h, id as u32, &[cur_dir()]); }
     if apps.run(h, id) || choices.run_at(h, id, at) { return; }
+    if id > 0 && goto::is_goto_id(id as u32) { goto::execute(h, id as u32, &goto_entries, &[]); return; }
     let dir = cur_dir();
     match id {
         90 | 91 | 1000.. if desk() => return layouts_menu.run(h, id),
@@ -249,6 +285,7 @@ pub(crate) unsafe fn folder_commands(h: HWND, at: Option<POINT>, toolbar: bool) 
         15 => { flip_marker(&preview::off_marker()); preview::reset_off_cache(); }
         18 => open_term(h, &dir),
         19 => open_code(h, std::slice::from_ref(&dir)),
+        id if id > 0 && terminals::handle_id(h, id as u32, &custom_terms, &dir) => return,
         32 => flip_marker(&single_marker()),
         40..=43 => set_desktop_scale(DESKTOP_SIZES[id as usize - 40]), // keep saved icon positions, mapped to the new grid
         60..=62 if desk() => set_desktop_label_size(LABEL_SIZES[id as usize - 60]),

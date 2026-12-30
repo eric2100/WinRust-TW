@@ -160,6 +160,7 @@ impl Drop for Icons {
 }
 #[derive(Default)]
 pub(crate) struct QuickState {
+    pub destinations: Vec<crate::goto::GotoEntry>,
     pub shares: Vec<crate::share::ShareEntry>,
     pub built: bool,
     apps: Vec<PathBuf>,
@@ -244,8 +245,9 @@ pub fn show_quick(h: *mut c_void, paths: &[PathBuf], extra: &[(u32, &str)], shor
     let mut result = show_impl(h, MenuTarget::Selection(paths.to_vec()), extra, at, true, shortcut, Some(shared.clone()));
     let mut state = std::mem::take(&mut *shared.lock().unwrap());
     if result.is_err() && !state.built {
-        let (id, shares) = crate::menus::quick_menu(h, paths, extra, shortcut, at, |m| unsafe { state.build(HMENU::default(), HMENU(m),kind(paths)) });
+        let (id, shares, destinations) = crate::menus::quick_menu(h, paths, extra, shortcut, at, |m| unsafe { state.build(HMENU::default(), HMENU(m),kind(paths)) });
         state.shares = shares;
+        state.destinations = destinations;
         result = Ok(if id == 0 { MenuChoice::Dismissed } else { MenuChoice::Custom(id) });
     }
     (result, state)
