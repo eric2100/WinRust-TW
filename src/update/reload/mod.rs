@@ -27,7 +27,7 @@ fn session(pid: u32) -> Option<u32> {
 }
 
 impl Pending {
-    pub(super) fn prepare(enabled: bool, name: &'static str, dst: &Path) -> Option<Self> {
+    pub(super) fn prepare(enabled: bool, name: &'static str, dst: &Path, selected: Option<u32>) -> Option<Self> {
         if !eligible(enabled, name, 1) { return None; }
         let paths = targets(name);
         if paths.len() != 1 || paths[0] != dst || !dst.symlink_metadata().ok()?.is_file() { return None; }
@@ -37,6 +37,7 @@ impl Pending {
         let [(pid, path, Some(created))] = &running[..] else { return None };
         if *path != wanted { return None; }
         let session = session(*pid).filter(|&s| s != 0)?;
+        if selected.is_some_and(|sid| sid != session) { return None; }
         let original = fs::read(dst).ok().filter(|v| !v.is_empty())?;
         Some(Self { name, dst: dst.into(), pid: *pid, created: *created, session, original })
     }

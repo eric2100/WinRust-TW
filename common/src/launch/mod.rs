@@ -17,6 +17,9 @@
 //! directly (with ShellExecuteW for apps that ask UAC).
 
 mod as_user;
+mod update_session;
+pub use update_session::active_update_session;
+pub use as_user::with_update_profile;
 mod env;
 mod job;
 mod lnk;

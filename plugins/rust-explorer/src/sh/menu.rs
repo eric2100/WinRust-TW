@@ -262,7 +262,7 @@ fn show_impl(h: *mut c_void, target: MenuTarget, extra: &[(u32, &str)], at: Opti
                 let mut state = QuickState::default();
                 let labels: Vec<_> = extra_owned.iter().map(|(id,t)| (*id,t.as_str())).collect();
                 let at = windows_sys::Win32::Foundation::POINT { x: pt.x, y: pt.y };
-                let (choice, shares, destinations) = crate::menus::quick_menu(host.0, paths_owned, &labels, shortcut, Some(at), |m| state.build(menu, HMENU(m),kind(paths_owned)));
+                let (choice, shares, destinations) = crate::context_menus::quick_menu(host.0, paths_owned, &labels, shortcut, Some(at), |m| state.build(menu, HMENU(m),kind(paths_owned)));
                 state.shares = shares;
                 state.destinations = destinations;
                 *q.lock().unwrap() = state;

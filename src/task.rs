@@ -133,7 +133,7 @@ pub fn set_enabled(name: &str, on: bool) -> Result<(), String> {
         Ok(t) => unsafe { t.SetEnabled(if on { VARIANT_TRUE } else { VARIANT_FALSE }) },
         Err(e) if already_disabled(on, e.code().0 as u32) => Ok(()),
         Err(e) => Err(e),
-    }.map_err(|e| winrust_common::tf!("task {name}: {e}", "task {name}: {e}", tw: "排程工作 {name}：{e}"))
+    }.map_err(|e| winrust_common::tf!("task {name}: {e}", "task {name}: {e}", zh: "计划任务 {name}：{e}", tw: "排程工作 {name}：{e}"))
 }
 
 #[cfg(test)]

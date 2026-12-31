@@ -110,7 +110,7 @@ pub(super) fn spawn_demo_apply(hwnd: HWND, st: Arc<Mutex<State>>, version: Strin
         let demo_stale: HashSet<&'static str> = comps.iter().map(|&(id, _)| id).collect();
         apply_restart_state(&mut s, demo_stale);
         s.status = if s.restart_needed.is_empty() {
-            tf!("Демо завершено ({version})", "Demo complete ({version}) — nothing changed on disk", ar: "اكتمل العرض التجريبي ({version}) — لم يتغير شيء على القرص", tw: "示範完成 ({version}) — 磁碟未變更", uk: "Демо завершено ({version}) — на диску нічого не змінено", es: "Demostración completada ({version}) - no se cambió nada en el disco", de: "Demo abgeschlossen ({version}) — auf dem Datenträger wurde nichts geändert", pl: "Demo ukończone ({version}) — nic nie zmieniono na dysku")
+            tf!("Демо завершено ({version})", "Demo complete ({version}) — nothing changed on disk", ar: "اكتمل العرض التجريبي ({version}) — لم يتغير شيء على القرص", zh: "演示完成（{version}），没有更改磁盘上的文件", tw: "示範完成 ({version}) — 磁碟未變更", uk: "Демо завершено ({version}) — на диску нічого не змінено", es: "Demostración completada ({version}) - no se cambió nada en el disco", de: "Demo abgeschlossen ({version}) — auf dem Datenträger wurde nichts geändert", pl: "Demo ukończone ({version}) — nic nie zmieniono na dysku")
         } else {
             restart_banner(s.restart_needed.len())
         };

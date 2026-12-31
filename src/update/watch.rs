@@ -106,7 +106,7 @@ fn remind(version: &str, again: Option<std::time::Duration>) {
 
 /// Launches the fullscreen-safe update popup (`WinRust Updater.exe --notify <ver>`).
 /// From an interactive session it checks `is_fullscreen_or_busy()` first; from Session 0 (SYSTEM)
-/// it launches into the active console user's session so the popup itself checks fullscreen state there.
+/// it launches into the active desktop user's session so the popup itself checks fullscreen state there.
 /// False when nobody saw it.
 pub(crate) fn notify_user_update(version: &str) -> bool {
     let exe = {
@@ -131,7 +131,7 @@ pub(crate) fn notify_user_update(version: &str) -> bool {
     if ok && my_session != 0 {
         return !i18n::install::is_fullscreen_or_busy() && Command::new(exe).args(["--notify", version]).creation_flags(0x0800_0000).spawn().is_ok();
     }
-    // Session 0 (SYSTEM watcher): launch inside the active console user's session.
+    // Session 0 (SYSTEM watcher): launch inside the active desktop user's session.
     spawn_notify_in_console_session(&exe, version)
 }
 
@@ -139,7 +139,7 @@ pub(crate) fn notify_user_update(version: &str) -> bool {
 pub(crate) const NOTIFY_SUPPRESSED: u32 = 3;
 
 pub(super) fn spawn_notify_in_console_session(exe: &Path, version: &str) -> bool {
-    let sid = unsafe { windows_sys::Win32::System::RemoteDesktop::WTSGetActiveConsoleSessionId() };
+    let Some(sid) = i18n::launch::active_update_session() else { return false };
     session_command(exe, sid, &format!("--notify {version}")).is_some_and(|code| code != NOTIFY_SUPPRESSED)
 }
 
@@ -155,7 +155,7 @@ pub(super) fn session_command(exe: &Path, sid: u32, args: &str) -> Option<u32> {
         },
     };
     unsafe {
-        if sid == 0 || sid == u32::MAX {
+        if sid == 0 || sid == u32::MAX || i18n::launch::active_update_session() != Some(sid) {
             return None;
         }
         let mut user_tok: HANDLE = null_mut();

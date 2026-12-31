@@ -42,7 +42,7 @@ pub(crate) fn manual_check(confirm: impl FnOnce(&str) -> bool) -> Result<String,
     let available = matches!(result, Ok(Some(_)));
     let applied = engine::manual_update(result, confirm, |v| autoupdate(Some(v)))?;
     Ok(applied.unwrap_or_else(|| if available {
-        t!("Обновление отменено", "Update canceled", ar: "أُلغي التحديث", tw: "已取消更新", uk: "Оновлення скасовано", es: "Actualización cancelada", de: "Update abgebrochen", pl: "Anulowano aktualizację").into()
+        t!("Обновление отменено", "Update canceled", ar: "أُلغي التحديث", zh: "已取消更新", tw: "已取消更新", uk: "Оновлення скасовано", es: "Actualización cancelada", de: "Update abgebrochen", pl: "Anulowano aktualizację").into()
     } else { String::new() }))
 }
 
@@ -122,7 +122,7 @@ pub(crate) fn set_autoupdate(on: bool) -> Result<String, String> {
     } else {
         if let Err(e) = crate::task::set_enabled(TASK, false) {
             log(&format!("autoupdate: disable task: {e}"));
-            return Err(tf!("Проверка отключена, но задача не отключена: {e}", "Checks disabled, but could not disable the task: {e}", ar: "عُطّلت عمليات التحقق، لكن تعذر تعطيل المهمة: {e}", tw: "已關閉自動更新，但無法停用排程工作：{e}", uk: "Перевірку вимкнено, але завдання не вимкнено: {e}", es: "Comprobaciones desactivadas, pero no se pudo desactivar la tarea: {e}", de: "Prüfung deaktiviert, aber die Aufgabe konnte nicht deaktiviert werden: {e}", pl: "Sprawdzanie wyłączono, ale nie udało się wyłączyć zadania: {e}"));
+            return Err(tf!("Проверка отключена, но задача не отключена: {e}", "Checks disabled, but could not disable the task: {e}", ar: "عُطّلت عمليات التحقق، لكن تعذر تعطيل المهمة: {e}", zh: "已关闭自动更新，但无法禁用计划任务：{e}", tw: "已關閉自動更新，但無法停用排程工作：{e}", uk: "Перевірку вимкнено, але завдання не вимкнено: {e}", es: "Comprobaciones desactivadas, pero no se pudo desactivar la tarea: {e}", de: "Prüfung deaktiviert, aber die Aufgabe konnte nicht deaktiviert werden: {e}", pl: "Sprawdzanie wyłączono, ale nie udało się wyłączyć zadania: {e}"));
         }
         let msg = t!("автообновление отключено", "automatic updates disabled", ar: "التحديثات التلقائية معطّلة", ja: "自動更新を無効にしました", pt: "atualizações automáticas desativadas", zh: "已禁用自动更新", es: "actualizaciones automáticas desactivadas", tw: "已停用自動更新", uk: "автооновлення вимкнено", de: "Automatische Updates deaktiviert", pl: "wyłączono automatyczne aktualizacje").to_string();
         log(&format!("autoupdate: {msg}"));

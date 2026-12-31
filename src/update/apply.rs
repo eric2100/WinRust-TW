@@ -158,14 +158,16 @@ pub(crate) fn autoupdate(approved: Option<&str>) -> Result<String, String> {
 
 /// The Spotify widget next to the user's own files: looked at and replaced with the user's rights, never with ours. True: it was
 /// replaced. None: nobody is signed in, so it is not known whether it is there.
-fn update_widget(work: &Path) -> Option<Result<bool, String>> {
+fn update_widget(work: &Path, selected: &mut Option<u32>) -> Option<Result<bool, String>> {
     const NAME: &str = "view-bar-spotify.exe";
     let Some((_, bytes)) = PAYLOAD.iter().find(|(n, _)| *n == NAME).filter(|_| bar_dir().join("topbar.exe").is_file()) else { return Some(Ok(false)) };
-    let (exe, tmp) = (crate::install::vbs_exe()?, work.join(NAME));
+    let tmp = work.join(NAME);
     if let Err(e) = fs::write(&tmp, bytes) {
         return Some(Err(format!("{NAME}: {e}")));
     }
-    i18n::launch::as_user(|| {
+    i18n::launch::with_update_profile(|sid, profile| {
+        *selected = Some(sid);
+        let exe = profile.join(r"AppData\Local\WinRust\spotify-widget").join(NAME);
         let stale = needs_update(NAME, &exe, &sha256_hex(bytes))?;
         if stale {
             apply_targets(&tmp, std::slice::from_ref(&exe), &put)?;
@@ -187,11 +189,12 @@ pub(super) fn from_self(work: &Path) -> Result<String, String> {
     let (mut done, mut errs) = (vec![], vec![]);
     let mut pending = Vec::new();
     let reload = i18n::install::reload_enabled();
-    // An unattended RDP-only logon can lack a console profile. Do not
+    let mut selected = None;
+    // A desktop switch may leave no unambiguous interactive profile. Do not
     // consume the changed files before their running copies can be saved.
-    let early = if reload { update_widget(work).transpose()? } else { None };
+    let early = if reload { update_widget(work, &mut selected).transpose()? } else { None };
     if reload::defer_payload(reload, early.is_some()) {
-        log("autoupdate: no console profile; keeping installed components until the next check");
+        log("autoupdate: no unique active desktop profile; keeping installed components until the next check");
         return Ok(String::new());
     }
     for (name, bytes) in PAYLOAD.iter() {
@@ -212,7 +215,7 @@ pub(super) fn from_self(work: &Path) -> Result<String, String> {
             continue;
         }
         // Snapshot only the exact installed binary before its name is reused by the swap.
-        if let [dst] = &stale[..] && let Some(item) = reload::Pending::prepare(reload, name, dst) {
+        if let [dst] = &stale[..] && let Some(item) = reload::Pending::prepare(reload, name, dst, selected) {
             pending.push(item);
         }
         let tmp = work.join(name);
@@ -221,7 +224,7 @@ pub(super) fn from_self(work: &Path) -> Result<String, String> {
             Err(e) => errs.push(e),
         }
     }
-    let widget = early.map(Ok).or_else(|| update_widget(work));
+    let widget = early.map(Ok).or_else(|| update_widget(work, &mut selected));
     match &widget {
         Some(Ok(true)) => done.push("view-bar-spotify.exe"),
         Some(Err(e)) => errs.push(e.clone()),

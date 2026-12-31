@@ -24,7 +24,7 @@ impl Drop for Token {
 
 /// The desktop's token of this session, one that is not elevated first. The update task (SYSTEM) has no desktop: there it is
 /// the user at the console.
-fn user_token() -> Option<Token> {
+fn desktop_token() -> Option<Token> {
     let open = |pid| unsafe {
         let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
         if p.is_null() {
@@ -42,7 +42,11 @@ fn user_token() -> Option<Token> {
         }
         elevated = elevated.or(Some(tok));
     }
-    elevated.or_else(|| unsafe {
+    elevated
+}
+
+fn user_token() -> Option<Token> {
+    desktop_token().or_else(|| unsafe {
         let mut tok = std::ptr::null_mut();
         (WTSQueryUserToken(WTSGetActiveConsoleSessionId(), &mut tok) != 0).then_some(Token(tok))
     })
@@ -59,6 +63,27 @@ pub fn user_profile() -> Option<PathBuf> {
 /// threads (they would have the full rights again). None: nobody is signed in, `f` was not run.
 pub fn as_user<T>(f: impl FnOnce() -> T) -> Option<T> {
     with_token(&user_token()?, f)
+}
+
+/// Like as_user, but bind the updater's file access and profile lookup to the same token.
+/// The interactive path must never fall back to a different user's console.
+pub fn with_update_profile<T>(f: impl FnOnce(u32, PathBuf) -> T) -> Option<T> {
+    use super::update_session::{active_update_session, current};
+    let (id, token) = match current()? {
+        0 => {
+            let id = active_update_session()?;
+            let mut handle = std::ptr::null_mut();
+            if unsafe { WTSQueryUserToken(id, &mut handle) } == 0 { return None; }
+            let token = Token(handle);
+            if active_update_session() != Some(id) { return None; }
+            (id, token)
+        }
+        id => (id, desktop_token()?),
+    };
+    let dir = token_profile_dir(token.0)?;
+    let profile = PathBuf::from(String::from_utf16_lossy(dir.strip_suffix(&[0])?));
+    if !profile.is_absolute() { return None; }
+    with_token(&token, || f(id, profile))
 }
 
 fn with_token<T>(tok: &Token, f: impl FnOnce() -> T) -> Option<T> {
