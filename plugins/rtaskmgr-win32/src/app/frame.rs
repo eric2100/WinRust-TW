@@ -17,8 +17,27 @@ fn hit(x: i32, y: i32, width: i32, zoomed: bool) -> u32 {
     if y < toggle(dpi).b && !toggle(dpi).contains(x, y) { HTCAPTION as u32 } else { HTCLIENT as u32 }
 }
 
+fn fit_minimum(requested: (i32, i32), work: (i32, i32)) -> (i32, i32) {
+    if work.0 <= 0 || work.1 <= 0 { return requested; }
+    (requested.0.min(work.0), requested.1.min(work.1))
+}
+
 pub(crate) unsafe fn message(hwnd: HWND, msg: u32, w: usize, l: isize) -> Option<isize> {
-    unsafe { chrome::message(hwnd.cast(), msg, w, l, (860, 560), hit) }
+    let result = unsafe { chrome::message(hwnd.cast(), msg, w, l, (860, 560), hit) };
+    if msg == WM_GETMINMAXINFO && l != 0 && result.is_some() {
+        // Chrome has already converted the normal minimum to physical pixels.
+        unsafe {
+            let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            let mut info: MONITORINFO = std::mem::zeroed();
+            info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+            if !monitor.is_null() && GetMonitorInfoW(monitor, &mut info) != 0 {
+                let r = info.rcWork;
+                let min = &mut (*(l as *mut MINMAXINFO)).ptMinTrackSize;
+                (min.x, min.y) = fit_minimum((min.x, min.y), (r.right - r.left, r.bottom - r.top));
+            }
+        }
+    }
+    result
 }
 
 /// NWG creates the window with a native caption. Recalculate after subclassing
@@ -75,6 +94,14 @@ pub(crate) fn title_text() -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn minimum_tracks_the_current_work_area_in_physical_pixels() {
+        assert_eq!(fit_minimum((860, 560), (1056, 509)), (860, 509));
+        assert_eq!(fit_minimum((860, 560), (1920, 1032)), (860, 560));
+        assert_eq!(fit_minimum((1290, 840), (1024, 768)), (1024, 768));
+        assert_eq!(fit_minimum((860, 560), (0, 0)), (860, 560));
+    }
 
     #[test]
     fn a_hidden_window_keeps_its_client_size_and_reports_the_new_caption() {
