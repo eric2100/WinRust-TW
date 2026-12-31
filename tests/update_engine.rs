@@ -14,7 +14,9 @@ mod embedded;
 
 use ed25519_dalek::{Signer, SigningKey};
 use engine::{ReleaseConfig, ReleaseTransport, check_release, combine_outcomes, available_version, needs_update, place_own};
-use manifest::{hex, sha256_hex};
+#[path = "../src/update/release_marker.rs"]
+mod release_marker;
+use manifest::{hex, sha256_hex, marker_outdated};
 use std::{
     collections::HashMap,
     fs,
@@ -124,6 +126,34 @@ fn a_missing_installed_copy_is_put_in_place() {
     fs::write(&new, b"new").unwrap();
     place_own(&new, &dst, &copy_place).unwrap();
     assert_eq!(fs::read(&dst).unwrap(), b"new");
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// An antivirus took WinRust.exe and an older installer put its own copy there: the next check has to bring the newer
+/// release back, also for the plugins that installer has put in.
+#[test]
+fn an_older_installer_in_place_of_a_missing_exe_is_updated_again() {
+    use release_marker::record_installed;
+    let root = temp_root("older-installer");
+    let (work, home) = (root.join("work"), root.join("home"));
+    fs::create_dir_all(&work).unwrap();
+    fs::create_dir_all(&home).unwrap();
+    fs::write(home.join("version.txt"), "v0.9.1").unwrap();
+    fs::write(home.join("plugins.txt"), "v0.9.1").unwrap();
+    let (installer, exe) = (root.join("installer.exe"), home.join("WinRust.exe"));
+    fs::write(&installer, b"0.9.0").unwrap();
+    place_own(&installer, &exe, &copy_place).unwrap();
+    record_installed(&home, "v0.9.0").unwrap();
+    assert!(fs::read_to_string(home.join("plugins.txt")).unwrap() == "v0.9.0", "the older installer must not put its plugins over newer ones");
+
+    let base = "https://example.test/releases";
+    let (transport, pubkey) = build_release(base, "v0.9.1", &[("WinRust.exe", b"0.9.1")]);
+    let resolve = |name: &str| if name == "WinRust.exe" { vec![exe.clone()] } else { vec![] };
+    let cfg = ReleaseConfig { base, work: &work, home: &home, running_own: Some(&[0, 9, 0]), key: &pubkey, approved: None };
+    check_release(&cfg, &transport, &resolve, &copy_place).unwrap();
+    assert_eq!(fs::read(&exe).unwrap(), b"0.9.1");
+    assert_eq!(fs::read_to_string(home.join("version.txt")).unwrap(), "v0.9.1");
+    assert!(fs::read_to_string(home.join("plugins.txt")).unwrap() != "v0.9.1", "the plugins are looked at again");
     let _ = fs::remove_dir_all(&root);
 }
 

@@ -74,7 +74,7 @@ mod tests {
             |s| s.rename = Some(String::new()),
             |s| s.pending_input = Some(65),
             |s| s.stale = true,
-            |s| s.enter = Some((true, Instant::now())),
+            |s| s.enter = Some((crate::keys::Enter::Reveal, Instant::now())),
             |s| s.edit.drag = true,
         ] {
             st(edit);

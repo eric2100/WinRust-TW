@@ -1,4 +1,6 @@
 use super::*;
+#[path = "release_marker.rs"]
+mod release_marker;
 
 pub(crate) fn probe_latest() -> Result<Option<String>, String> {
     let r = probe();
@@ -197,12 +199,8 @@ pub(super) fn enable() -> Result<(), String> {
     let newer = fs::read_to_string(version_file()).ok().filter(|s| self_exe().is_file() && marker_outdated(current(), s));
     if !same && newer.is_none() {
         place_own(&me, &self_exe(), &put)?;
-        // installed by hand over an older release (or fresh install with no marker yet): keep version.txt current (#836)
-        let marker = version_file();
-        let existing = fs::read_to_string(&marker).ok();
-        if existing.as_deref().is_none_or(|s| s.trim().is_empty() || marker_outdated(s, current())) {
-            soft("version.txt", fs::write(&marker, current()).map_err(|e| e.to_string()));
-        }
+        // A missing updater may have left a newer marker behind (#4827).
+        soft("version.txt", release_marker::record_installed(&home(), current()));
     }
     let exe = self_exe().display().to_string();
     let uninstall = format!("\"{exe}\" rollback --yes --ask");
