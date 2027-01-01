@@ -156,11 +156,10 @@ impl Panel for Page {
                             let e = &*(l as *const NMLISTVIEW);
                             if e.uChanged & LVIF_STATE != 0
                                 && (e.uNewState ^ e.uOldState) & LVIS_STATEIMAGEMASK != 0
+                                && let Some(&i) = self.left.get(e.iItem as usize)
                             {
-                                if let Some(&i) = self.left.get(e.iItem as usize) {
-                                    self.data[self.scope][i].on = e.uNewState >> 12 == 2;
-                                    self.refresh(u);
-                                }
+                                self.data[self.scope][i].on = e.uNewState >> 12 == 2;
+                                self.refresh(u);
                             }
                         }
                         (31, NM_DBLCLK) | (31, NM_RCLICK) => self.actions(u),

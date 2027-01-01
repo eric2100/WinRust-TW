@@ -12,6 +12,8 @@ const SHADOWS: i32 = 77;
 const SYSTEM_ICONS_MENU: i32 = 78;
 const AUTO_SORT: i32 = 79;
 
+fn legacy_app_id(id: i32) -> bool { (0x9600..=0x97ff).contains(&id) }
+
 fn is_desktop_layout_cmd(id: i32) -> bool {
     matches!(id, 90 | 91 | 1000..=2000)
 }
@@ -198,7 +200,7 @@ pub(crate) unsafe fn folder_commands(h: HWND, at: Option<POINT>, toolbar: bool) 
     }
     let id = menu::track_at(h, m, at);
     if id == 98 && toolbar { return sh::menu_settings(h); }
-    if !desk() && id >= 0x9600 { return custom.apply(h, id as u32, &[cur_dir()]); }
+    if !desk() && legacy_app_id(id) { return custom.apply(h, id as u32, &[cur_dir()]); }
     if apps.run(h, id) || choices.run_at(h, id, at) { return; }
     if id > 0 && goto::is_goto_id(id as u32) { goto::execute(h, id as u32, &goto_entries, &[]); return; }
     let dir = cur_dir();
@@ -338,6 +340,14 @@ mod tests {
         assert!(!is_real_folder_bg(&dir.join("missing"), false));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_legacy_application_ids_reach_the_old_launcher() {
+        for id in [-1, 0, 98, 99, 0x9300, 0x93ff, 0x9400, 0x95ff, 0x9800, i32::MAX] {
+            assert!(!legacy_app_id(id));
+        }
+        assert!((0x9600..=0x97ff).all(legacy_app_id));
     }
 
     #[test]

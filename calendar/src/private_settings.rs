@@ -3,7 +3,7 @@ use sha2::{Digest,Sha256};
 use base64::{Engine,engine::general_purpose::STANDARD};
 use super::{Panel,Ui,command,root};
 
-const FIXED:&[&str]=&["bar-clock.txt","WinRust/calendar-WinRust-R5-Private-daily","WinRust/calendar-WinRust-R5-Private-time","WinRust/calendar-WinRust-R5-Private-install","WinRust/almanac.txt","WinRust/hide-seconds","WinRust/r5-prefs","WinRust/r5-birthdays.tsv","WinRust/first-layer.txt","WinRust/rust-explorer-pins.txt","WinRust/search-scope.txt","WinRust/search-pins.txt","WinRust/search-exclude.txt","rust-explorer/desktop-icons.txt","rust-explorer/sort.txt","rust-explorer/folders.txt"];
+const FIXED:&[&str]=&["bar-clock.txt","WinRust/calendar-WinRust-R5-Private-daily","WinRust/calendar-WinRust-R5-Private-time","WinRust/calendar-WinRust-R5-Private-install","WinRust/almanac.txt","WinRust/hide-seconds","WinRust/r5-prefs","WinRust/r5-birthdays.tsv","WinRust/first-layer.txt","WinRust/context-menu.txt","WinRust/rust-explorer-pins.txt","WinRust/search-scope.txt","WinRust/search-pins.txt","WinRust/search-exclude.txt","rust-explorer/desktop-icons.txt","rust-explorer/sort.txt","rust-explorer/folders.txt"];
 fn allowed(s:&str)->bool {
     FIXED.contains(&s) || (s.starts_with("topbar-") && s.ends_with(".txt") && !matches!(s,"topbar-usage.txt"|"topbar-recent.txt") && s.bytes().all(|b|b.is_ascii_alphanumeric()||b"-_.".contains(&b)))
 }
@@ -126,18 +126,18 @@ mod tests {
         fs::write(&file,b"GBST").unwrap();
         let clock=dir.join("bar-clock.txt");
         fs::write(&clock,[1,24,0,1]).unwrap();
-        let search = ["search-scope.txt","search-exclude.txt","search-pins.txt"]
+        let settings = ["search-scope.txt","search-exclude.txt","search-pins.txt","first-layer.txt","context-menu.txt"]
             .map(|file|dir.join("WinRust").join(file));
-        for (i, path) in search.iter().enumerate() { fs::write(path,[i as u8]).unwrap(); }
+        for (i, path) in settings.iter().enumerate() { fs::write(path,[i as u8]).unwrap(); }
         let snapshot=backup(&dir).unwrap();
-        for path in &search { fs::write(path,b"edited").unwrap(); }
+        for path in &settings { fs::write(path,b"edited").unwrap(); }
         fs::write(&clock,[1,12,0,0]).unwrap();
         fs::write(&file,b"HGBST").unwrap();
         restore(&dir,&snapshot).unwrap();
         assert_eq!(fs::read(&clock).unwrap(),[1,24,0,1]);
         assert_eq!(fs::read(&file).unwrap(),b"GBST");
-        for (i, path) in search.iter().enumerate() {
-            assert_eq!(fs::read(path).unwrap(),[i as u8], "search preference {i}");
+        for (i, path) in settings.iter().enumerate() {
+            assert_eq!(fs::read(path).unwrap(),[i as u8], "preference {i}");
         }
         let mut bad=fs::read(&snapshot).unwrap();
         bad[0]^=1;
@@ -148,6 +148,8 @@ mod tests {
         assert!(!allowed("topbar-../bad.txt"));
         assert!(!allowed("WinRust/bad.exe"));
         assert!(allowed("WinRust/first-layer.txt"));
+        assert!(allowed("WinRust/context-menu.txt"));
+        assert!(!allowed("WinRust/../context-menu.txt"));
         assert!(allowed("bar-clock.txt"));
         for key in ["calendar-WinRust-R5-Private-daily","calendar-WinRust-R5-Private-time","calendar-WinRust-R5-Private-install"] {
             assert!(allowed(&format!("WinRust/{key}")), "{key}");

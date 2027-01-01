@@ -186,7 +186,7 @@ fn with_entries(
                     cm::Item::Shortcut => add(MENU_SHORTCUT, "\u{E71B}", create_shortcut_label()),
                     cm::Item::SendToDesktop => add(MENU_SHORTCUT_DESKTOP, "\u{E71B}", send_to_desktop_label()),
                     cm::Item::Rename => reuse(MENU_RENAME, "\u{E8AC}"),
-                    cm::Item::Delete => menu::item_key(m, MENU_DELETE as usize, "\u{E74D}", delete_label(), 'D'),
+                    cm::Item::Delete => add(MENU_DELETE, "\u{E74D}", delete_label()),
                     cm::Item::Extract => reuse(MENU_EXTRACT, "\u{E896}"),
                     cm::Item::Zip => {
                         reuse(MENU_ZIP, "\u{E8B7}");
@@ -218,6 +218,30 @@ fn with_entries(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn configured_delete_row_includes_the_users_shortcut() {
+        use windows_sys::Win32::{Foundation::LRESULT, UI::WindowsAndMessaging::{GetMenuItemInfoW, MENUITEMINFOW, MIIM_STRING, MNC_EXECUTE}};
+        use winrust_common::shortcuts::{get, Action};
+        let path = std::env::current_exe().unwrap();
+        let inspect = |m| unsafe {
+            let _guard = menu::Popup::new(m);
+            assert_eq!(GetMenuItemID(m, 0), MENU_DELETE);
+            let mut buf = [0u16; 128];
+            let mut mi = MENUITEMINFOW {
+                cbSize: size_of::<MENUITEMINFOW>() as u32, fMask: MIIM_STRING,
+                dwTypeData: buf.as_mut_ptr(), cch: buf.len() as u32, ..Default::default()
+            };
+            assert_ne!(GetMenuItemInfoW(m, 0, 1, &mut mi), 0);
+            let caption = String::from_utf16_lossy(&buf[..mi.cch as usize]);
+            let key = menu::access_keys(winrust_common::lang())[5];
+            let hint = get(Action::ExplorerDelete).display();
+            assert!(caption.ends_with(&format!(" ({})\t{hint}", char::from(key))), "{caption}");
+            assert_eq!(menu::menu_char(m, key as u16), Some((MNC_EXECUTE << 16) as LRESULT));
+            0
+        };
+        with_entries(&[path], &[], false, &[cm::Entry::Builtin(cm::Item::Delete)], |_| {}, inspect);
+    }
 
     #[test]
     fn configured_order_pins_and_more_coexist() {
