@@ -103,10 +103,8 @@ pub(crate) fn autoupdate(approved: Option<&str>) -> Result<String, String> {
     fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
     let r = check(&work, approved);
     let swapped_self = r.as_ref().is_ok_and(|m| m.contains("WinRust.exe"));
-    if swapped_self {
-        if let Ok(v) = fs::read_to_string(version_file()) {
-            sync_arp_version(&v);
-        }
+    if swapped_self && let Ok(v) = fs::read_to_string(version_file()) {
+        sync_arp_version(&v);
     }
     let _ = fs::remove_dir_all(&work);
     let plugins_pending = fs::read_to_string(version_file()).ok().is_some_and(|v| {
