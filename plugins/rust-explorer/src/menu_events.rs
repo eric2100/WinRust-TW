@@ -4,7 +4,10 @@ impl Panel for Page {
     fn init(&mut self, u: &mut Ui) {
         unsafe {
             u.frame(caption(), 944, 634);
-            u.title(7, caption(), [24, 18, 880, 32]);
+            u.title(7, caption(), [24, 18, 430, 32]);
+            if winrust_common::install::settings_installed() {
+                u.btn(25, winrust_common::tr!("rust_settings.ctx_menu_items"), [488, 8, 430, 44]);
+            }
             for (i, t) in [files(), folders(), background()].iter().enumerate() {
                 u.add(
                     10 + i as i32,
@@ -99,6 +102,12 @@ impl Panel for Page {
                         self.load(u);
                     }
                     20 => self.modify(u, None),
+                    25 => {
+                        let exe = winrust_common::install::settings_exe();
+                        if !winrust_common::launch::executable_args(&exe, &["contextmenu"]) {
+                            u.info(openerror());
+                        }
+                    }
                     21 | 22 => {
                         let p = selected(u, 31);
                         self.shift(

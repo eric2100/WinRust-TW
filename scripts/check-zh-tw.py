@@ -59,6 +59,9 @@ def check():
         yield 'Disk response time must precede the busy percentage.'
 
     en_all, tw_all = _load_all_zh_tw_by_key()
+    for key, text in tw_all.items():
+        if '??' in text or ('\ufffd' in text and '\ufffd' not in en_all.get(key, '')):
+            yield f'Unreadable zh-TW translation: {key}'
     actions = (ROOT / 'common/src/shortcuts/catalog.rs').read_text(encoding='utf-8').split('actions! {', 1)[1].split('\n}', 1)[0]
     for row in actions.splitlines():
         fields = re.findall(STRING, row)

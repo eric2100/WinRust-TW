@@ -64,13 +64,11 @@ fn installed_version_in(home_dir: &Path, arp_display_version: Option<&str>) -> O
     let plug_txt = fs::read_to_string(home_dir.join("plugins.txt")).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
     // If WinRust.exe updated but an interrupted run left plugins on an older version, report the older plugin version
     // so the updater still offers to finish applying the release.
-    if let (Some(v), Some(p)) = (&ver_txt, &plug_txt) {
-        if let (Some(vv), Some(pv)) = (parse_ver(v), parse_ver(p)) {
-            if pv < vv {
+    if let (Some(v), Some(p)) = (&ver_txt, &plug_txt)
+        && let (Some(vv), Some(pv)) = (parse_ver(v), parse_ver(p))
+            && pv < vv {
                 return Some(p.clone());
             }
-        }
-    }
     if let Some(v) = ver_txt {
         return Some(v);
     }
@@ -183,10 +181,12 @@ pub fn component_label(id: &str) -> &'static str {
         "topbar" => tr!("common_lib.taskbar_topbar"),
         "rust-explorer" => tr!("common_lib.explorer_replacement"),
         "rust-explorer-app" => tr!("common_lib.file_manager"),
+        "winrust-shot" => tr!("common_lib.screenshot"),
         "rust-search" => tr!("common_lib.file_search"),
         "rtaskmgr-win32" => tr!("common_lib.task_manager_2"),
         "rust-settings" => tr!("common_lib.settings"),
         "rust-shortcuts" => tr!("common_lib.shortcuts"),
+        "mod-store" => tr!("common_lib.mod_store"),
         "photoview" => tr!("common_lib.photo_viewer"),
         "wiztree" => tr!("common_lib.disk_analysis"),
         "wintools" => tr!("common_lib.notepad_calculator_co"),
@@ -204,10 +204,12 @@ pub fn installed_components_in(pf: &Path) -> Vec<(&'static str, &'static str)> {
         ("topbar", r"topbar\topbar.exe"),
         ("rust-explorer", r"rust-explorer\rust-explorer.exe"),
         ("rust-explorer-app", r"winrust-files\rs-files.exe"),
+        ("winrust-shot", r"winrust-shot\rs-shot.exe"),
         ("rust-search", r"rs-search\rs.exe"),
         ("rtaskmgr-win32", r"rtaskmgr\rtaskmgr-win32.exe"),
         ("rust-settings", r"rust-settings\rust-settings.exe"),
         ("rust-shortcuts", r"rust-shortcuts\rust-shortcuts.exe"),
+        ("mod-store", r"mod-store\mod-store.exe"),
         ("photoview", r"photoview\photoview.exe"),
         ("wiztree", r"winrust-disk\wiztree.exe"),
         ("wintools", r"wintools\wintools.exe"),
@@ -294,6 +296,7 @@ mod tests {
             r"rtaskmgr\rtaskmgr-win32.exe",
             r"winrust-disk\wiztree.exe",
             r"winrust-files\rs-files.exe",
+            r"winrust-shot\rs-shot.exe",
             r"wintools\wintools.exe",
             r"debloat\debloat.exe",
         ] {
@@ -302,7 +305,7 @@ mod tests {
             fs::write(&p, b"").unwrap();
         }
         let ids: Vec<&str> = installed_components_in(&dir).into_iter().map(|(id, _)| id).collect();
-        assert_eq!(ids, vec!["rust-explorer-app", "rust-search", "rtaskmgr-win32", "wiztree", "wintools", "debloat"]);
+        assert_eq!(ids, vec!["rust-explorer-app", "winrust-shot", "rust-search", "rtaskmgr-win32", "wiztree", "wintools", "debloat"]);
         let _ = fs::remove_dir_all(&dir);
     }
 

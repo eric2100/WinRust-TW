@@ -353,6 +353,13 @@ terminal = Missing Exe | \"\"
         }
         assert!(crate::goto::is_goto_id(crate::goto::MENU_GOTO_BASE));
         assert!(!crate::goto::is_goto_id(0x9600));
+        use crate::context_menus::custom::{MENU_CUSTOM_CTX_BASE, MENU_CUSTOM_CTX_MAX};
+        for id in MENU_CUSTOM_CTX_BASE..=MENU_CUSTOM_CTX_MAX {
+            assert!(!crate::goto::is_goto_id(id), "Go To intercepted custom app {id:#x}");
+            assert!(!is_custom_term_id(id));
+            assert!(!crate::share::is_share_id(id));
+            assert!(id < 0x9600);
+        }
     }
 
     #[test]

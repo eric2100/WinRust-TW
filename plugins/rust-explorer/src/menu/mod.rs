@@ -456,7 +456,7 @@ mod access_tests {
     #[test]
     fn item_and_background_keys_are_unique_in_each_language() {
         use winrust_common::Lang::*;
-        for lang in [En, Ru, Ja, Pt, Zh, ZhTw, Cs, Es, De, Fr, Tr, Ko, Uk, Ar, Pl] {
+        for lang in [En, Ru, Ja, Pt, Zh, ZhTw, Cs, Es, De, Fr, Tr, Ko, Uk, Ar, Pl, Id, Nl, It, Lo] {
             let keys = access_keys(lang);
             for group in [&keys[..7], &keys[6..]] {
                 for (i, key) in group.iter().enumerate() {
